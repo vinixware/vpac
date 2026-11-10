@@ -248,39 +248,110 @@ fn stdin_text() !string {
 	return lines.join('\n')
 }
 
+// FetchOutcome is what a fetch hands back over its job's reply channel: the
+// measurement of an answer that came whole, the failure text of one that did
+// not
+struct FetchOutcome {
+	ms   i64
+	size int
+	err  string
+}
+
+// FetchJob is one fetch for a fetcher thread: the request to make and the
+// channel to answer on. the job crosses to the fetcher as a value: the
+// arguments of a spawned call and heap objects handed across threads have
+// been seen carrying another probe's values, so a fetch travels by copy and
+// the fetcher spawns with no arguments at all
+struct FetchJob {
+	url      string
+	range    bool
+	limit    i64
+	deadline time.Time
+	reply    chan FetchOutcome
+}
+
+// fetch_jobs is the queue the fetcher threads serve
+__global fetch_jobs = chan FetchJob{cap: 256}
+
 // timed_get fetches a url and returns the milliseconds it took and the size
 // of the answer. range asks for the first byte only, which measures latency.
 // the timeout comes from the config, and it bounds the probe twice over: each
 // read and write on its own, and the answer as a whole. the socket timeouts
 // alone start over with every read, so a mirror that trickles its db a few
-// bytes at a time would hold a speed probe for as long as it cared to; the
-// deadline is looked at on each chunk that arrives, and an answer still
-// arriving past it is the probe's failure
+// bytes at a time would hold a speed probe for as long as it cared to. the
+// request therefore runs on a fetcher thread and the wait on its answer is
+// bounded by the deadline directly — a bound that holds even when no chunk
+// arrives to fire on_progress, as from a mirror that falls silent. the
+// callback stays as the fetcher's own early exit: the first chunk past the
+// deadline unwinds it, so a stalled fetch does not linger past its read_timeout
 fn timed_get(url string, range bool) !(i64, int) {
 	limit := rank_timeout
-	deadline := time.now().add(limit * time.second)
+	job := FetchJob{
+		url:      url
+		range:    range
+		limit:    limit
+		deadline: time.now().add(limit * time.second)
+		reply:    chan FetchOutcome{cap: 1}
+	}
+	fetch_jobs <- job
+	spawn fetch_worker()
+	mut res := FetchOutcome{}
+	mut timed := false
+	select {
+		res = <-job.reply {
+		}
+		// the timeout branch counts nanoseconds, the unit of time.Duration
+		job.deadline - time.now() {
+			timed = true
+		}
+	}
+	if timed {
+		return error('no whole answer within ${limit}s')
+	}
+	if res.err != '' {
+		return error(res.err)
+	}
+	return res.ms, res.size
+}
+
+// fetch_worker serves one queued fetch and dies. it takes no arguments on
+// purpose — the job comes off the queue — and one fetcher per fetch keeps the
+// pairing exact: every queued job has a thread waiting to pop it, whichever
+// thread answers which
+fn fetch_worker() {
+	job := <-fetch_jobs or { return }
 	mut req := http.Request{
-		url:           url
-		read_timeout:  limit * time.second
-		write_timeout: limit * time.second
-		on_progress:   fn [deadline, limit] (_ &http.Request, _ []u8, _ u64) ! {
-			if time.now() > deadline {
-				return error('no whole answer within ${limit}s')
+		url:           job.url
+		read_timeout:  job.limit * time.second
+		write_timeout: job.limit * time.second
+		on_progress:   fn [job] (_ &http.Request, _ []u8, _ u64) ! {
+			if time.now() > job.deadline {
+				return error('no whole answer within ${job.limit}s')
 			}
 		}
 	}
-	if range {
-		req.header.add_custom('Range', 'bytes=0-0')!
+	if job.range {
+		req.header.add_custom('Range', 'bytes=0-0') or {
+			job.reply <- FetchOutcome{ err: err.msg() }
+			return
+		}
 	}
 	start := time.now()
-	resp := req.do()!
+	resp := req.do() or {
+		job.reply <- FetchOutcome{ err: err.msg() }
+		return
+	}
 	// an answer that needs no body — a 404, a 403 — is a mirror that does
 	// not serve the repo db: a probe without body size is ranked on air
 	// unless the status is turned into the probe's failure
 	if resp.status_code < 200 || resp.status_code >= 300 {
-		return error('http ${resp.status_code} from ${url}')
+		job.reply <- FetchOutcome{ err: 'http ${resp.status_code} from ${job.url}' }
+		return
 	}
-	return (time.now() - start).milliseconds(), resp.body.len
+	job.reply <- FetchOutcome{
+		ms:   (time.now() - start).milliseconds()
+		size: resp.body.len
+	}
 }
 
 fn probe_latency(m Mirror, spec RankOs, override string) Probe {

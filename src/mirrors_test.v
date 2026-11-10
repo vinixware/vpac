@@ -1,3 +1,4 @@
+@[has_globals]
 module main
 
 import blip.vlib.blip.machine
@@ -198,14 +199,34 @@ fn test_probe_batch_empty() {
 	assert out.len == 0
 }
 
-// trickle_mirror answers every connection on the listener with a body of
-// total bytes, sent one byte each pause: each read lands well inside the
-// socket timeout while the whole answer takes total pauses. it ends when the
-// listener closes, and a client that hangs up ends its own connection
-fn trickle_mirror(mut l net.TcpListener, total int, pause time.Duration) {
+// TrickleServer is one trickle url's listener and the body shape it serves,
+// handed to its serving thread by channel
+struct TrickleServer {
+	listener &net.TcpListener
+	total    int
+	pause    time.Duration
+}
+
+// the trickle server's spec crosses to its serving thread by channel as a
+// value, and the thread spawns with no arguments, like the fetcher's jobs in
+// mirrors.v: the arguments of a spawned call have been seen carrying another
+// probe's values, and an answer that takes another probe's totals holds that
+// probe's fetch past its deadline
+__global server_specs = chan TrickleServer{cap: 16}
+
+// trickle_mirror_worker answers every connection on the listener with a body
+// of total bytes, sent one byte each pause: each read lands well inside the
+// socket timeout while the whole answer takes total pauses. connections are
+// served one at a time — a probe makes one connection, and a client that
+// hangs up ends its connection's answer at the next write, so the next
+// probe's connection is accepted soon after. the loop ends when the listener
+// closes
+fn trickle_mirror_worker() {
+	spec := <-server_specs or { return }
+	mut l := spec.listener
 	for {
 		mut conn := l.accept() or { return }
-		spawn trickle_answer(mut conn, total, pause)
+		trickle_answer(mut conn, spec.total, spec.pause)
 	}
 }
 
@@ -229,7 +250,12 @@ fn trickle_answer(mut conn net.TcpConn, total int, pause time.Duration) {
 fn trickle_url(total int, pause time.Duration) !(&net.TcpListener, string) {
 	mut l := net.listen_tcp(.ip, '127.0.0.1:0')!
 	port := l.addr()!.port()!
-	spawn trickle_mirror(mut l, total, pause)
+	server_specs <- TrickleServer{
+		listener: l
+		total:    total
+		pause:    pause
+	}
+	spawn trickle_mirror_worker()
 	return l, 'http://127.0.0.1:${port}/core.db'
 }
 
@@ -253,6 +279,31 @@ fn test_timed_get_bounds_the_whole_answer() ! {
 		}
 		took := time.now() - start
 		assert took < 3 * time.second, 'the probe took ${took} (range ${range})'
+	}
+}
+
+// a mirror that answers a byte, then falls silent past the deadline gives the
+// probe neither a progress callback to check the clock with nor a socket
+// timeout to end the wait — each byte lands just inside it. the deadline must
+// be held by the wait on the answer itself, so the probe ends at the deadline
+// and not when the next chunk finally arrives (some 1.8s here)
+fn test_timed_get_holds_the_deadline_when_no_chunk_arrives() ! {
+	saved := rank_timeout
+	defer {
+		rank_timeout = saved
+	}
+	rank_timeout = 1
+	mut l, url := trickle_url(30, 900 * time.millisecond)!
+	defer {
+		l.close() or {}
+	}
+	for range in [false, true] {
+		start := time.now()
+		if _, bytes := timed_get(url, range) {
+			assert false, 'a silent mirror passed the timeout with ${bytes} bytes (range ${range})'
+		}
+		took := time.now() - start
+		assert took < 1500 * time.millisecond, 'the probe took ${took} (range ${range})'
 	}
 }
 
