@@ -39,8 +39,7 @@ library.
 
 ## docs
 
-- [usage](docs/usage.md): the command line, every mode and its options
-- [configuration](docs/configuration.md): every form and key in `config.lip`, with its default
+see the [wiki](https://git.vorelabs.dev/vorelabs/vpac/wiki)
 
 ## coming soon
 
@@ -56,3 +55,4 @@ an honest assessment of vpac's state:
 - [X] good enough to keep along pacman
 - [ ] can fully replace pacman
 - [ ] can be installed on any compatible OS
+- [ ] fully independent from upstream libalpm
