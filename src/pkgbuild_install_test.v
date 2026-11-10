@@ -337,3 +337,27 @@ fn test_local_now_sees_what_an_older_handle_does_not() ! {
 	// nothing to install asks for no transaction at all
 	install_repo_deps([])!
 }
+
+fn test_upgrade_pkgbuild_config_carries_the_transaction() {
+	up := upgrade_pkgbuild_config(ConfigUpgrade{
+		noconfirm:           true
+		no_pkgbuild_confirm: true
+		nodeps:              true
+		nodeps_level:        2
+		overwrite:           ['usr/*']
+		ignore:              ['held']
+		ignoregroup:         ['grp']
+		disable_timeout:     true
+	})
+	// the questions are review_and_build's own, the gate's word written by
+	// the pass: what the command line said of asking is carried as it was
+	assert up.pkgbuild && up.no_pkgbuild_confirm
+	assert up.noconfirm && up.nodeps && up.nodeps_level == 2
+	assert up.overwrite == ['usr/*'] && up.ignore == ['held'] && up.ignoregroup == ['grp']
+	assert up.disable_timeout
+	// what the outer run settles itself stays behind
+	assert !up.needed && !up.print_only && !up.download_only
+	// without the command line's say, the questions stand
+	plain := upgrade_pkgbuild_config(ConfigUpgrade{})
+	assert plain.pkgbuild && !plain.no_pkgbuild_confirm && !plain.noconfirm
+}

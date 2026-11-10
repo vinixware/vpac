@@ -188,6 +188,8 @@ const help_modes = [
 			HelpFlag{'--assume-installed <pkg=ver>', 'count a dependency as installed (repeatable, comma separated)'},
 			HelpFlag{'--overwrite <glob>', 'overwrite conflicting files that match (repeatable, comma separated)'},
 			HelpFlag{'--dbonly', 'change the database only, not the files on disk'},
+			HelpFlag{'-b, --pkgbuild', 'after the repos, offer the installed packages the repos do not carry, from the pkgbuild repos, asked one by one'},
+			HelpFlag{'--nopkgbuildconfirm', 'take yes at the pkgbuild pass without asking, the review still shown'},
 			HelpFlag{'--disable-timeout', 'let slow downloads take their time'},
 			HelpFlag{'-p, --print', 'list the archives the upgrade would install, and upgrade nothing'},
 			HelpFlag{'--noconfirm', 'take the default at every prompt, never read stdin'},
@@ -196,6 +198,7 @@ const help_modes = [
 			HelpExample{'vpac u -s', 'refresh the databases and upgrade the system'},
 			HelpExample{'vpac u --ignore linux', 'upgrade everything but linux'},
 			HelpExample{'vpac u -s -w', 'refresh, then only download what the upgrade needs'},
+			HelpExample{'vpac u -s --pkgbuild', 'refresh, upgrade the repos, then ask about the pkgbuild packages'},
 			HelpExample{'vpac u -uu', 'bring packages newer than the repos back down to them'},
 		]
 	},

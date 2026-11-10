@@ -160,6 +160,10 @@ pub mut:
 	ignoregroup      []string @[long: ignoregroup]
 	disable_timeout  bool     @[long: disable_timeout]
 	assume_installed []string @[long: assume_installed]
+	pkgbuild         bool     @[long: pkgbuild; short: b]
+	// nopkgbuildconfirm is install's: the pkgbuild pass asks about every
+	// candidate, and this takes the yes without asking, review still shown
+	no_pkgbuild_confirm bool @[long: nopkgbuildconfirm]
 }
 
 struct ConfigFiles {

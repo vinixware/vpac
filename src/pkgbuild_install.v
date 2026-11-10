@@ -333,11 +333,13 @@ fn pkgbuild_warnings(info PackagePkgbuild) []string {
 // from the pkgbuild repo at all (no by default), then whether its pkgbuild
 // is to be read first (yes by default), then the build's own question, asked
 // whether or not the review was read, so the build can still be declined.
-// searched says the repos were looked in before, which a -b target's never
-// were. only then does it install the repo packages the build needs, and
-// build. returns the archives; a no to a question is a BuildDeclined, which
-// is the user's answer and not a failure of the build
-fn review_and_build(mut ui TransUI, user string, node PkgbuildNode, config ConfigInstall, searched bool) ![]string {
+// the gate is the caller's to word: install asks the generic question, and
+// an upgrade names the versions it would go from and to. searched says the
+// repos were looked in before, which a -b target's never were. only then
+// does it install the repo packages the build needs, and build. returns the
+// archives; a no to a question is a BuildDeclined, which is the user's
+// answer and not a failure of the build
+fn review_and_build(mut ui TransUI, user string, node PkgbuildNode, config ConfigInstall, searched bool, gate string) ![]string {
 	name := node.info.name
 	base := node.info.package_base
 	dir := pkgbuild_build_dir(user, base)!
@@ -354,7 +356,12 @@ fn review_and_build(mut ui TransUI, user string, node PkgbuildNode, config Confi
 	if searched {
 		warn('${name} was not found in the repos')
 	}
-	if ask && !ui.noyes('install ${name} from the pkgbuild repo (${node.repo})?') {
+	q := if gate != '' {
+		gate
+	} else {
+		'install ${name} from the pkgbuild repo (${node.repo})?'
+	}
+	if ask && !ui.noyes(q) {
 		return BuildDeclined{}
 	}
 	run_as_user(user, ['mkdir', '-p', pkgbuild_root(user)!])!
@@ -519,8 +526,9 @@ fn pkgbuild_plan(handle &alpm.Handle, target string) ![]PkgbuildNode {
 }
 
 // pkgbuild_install builds an AUR package and the AUR packages it needs, reviewing
-// each one, then installs what was built
-fn pkgbuild_install(mut ui TransUI, mut handle &alpm.Handle, config ConfigInstall, target string) ! {
+// each one, then installs what was built. the gate is the first question's
+// word, the caller's to write — the generic install question when it is empty
+fn pkgbuild_install(mut ui TransUI, mut handle &alpm.Handle, config ConfigInstall, target string, gate string) ! {
 	user := invoker_user()!
 	// the plan is resolved against the installed packages as they are now:
 	// an earlier target of this run may have been built and installed since
@@ -545,7 +553,7 @@ fn pkgbuild_install(mut ui TransUI, mut handle &alpm.Handle, config ConfigInstal
 			repo_deps: step.repo_deps
 		}
 		archives := review_and_build(mut ui, user, node, config, !(is_target
-			&& config.pkgbuild)) or {
+			&& config.pkgbuild), gate) or {
 			if err is BuildDeclined {
 				// a no is a quiet stop: nothing after this node can be built
 				// without it, and nothing went wrong

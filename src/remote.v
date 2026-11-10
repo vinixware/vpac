@@ -449,6 +449,6 @@ fn install(config ConfigInstall) ! {
 		return
 	}
 	for target in pkgbuild_builds {
-		pkgbuild_install(mut ui, mut handle, config, target)!
+		pkgbuild_install(mut ui, mut handle, config, target, '')!
 	}
 }

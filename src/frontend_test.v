@@ -2057,6 +2057,98 @@ fn test_a_failed_refresh_is_an_error() ! {
 	assert said[0]['error'] or { json2.Any(false) }.bool()
 }
 
+// --pkgbuild on an upgrade: the candidates are the locally installed
+// packages the sync dbs do not carry, the held and ignored ones left out,
+// and only a pkgbuild version the installed one does not come up to is one
+fn test_pkgbuild_upgrade_pass_picks_the_foreign_newer_ones() ! {
+	s := fake_system('pkgbuildupgrade')!
+	defer { os.rmdir_all(s.tmp) or {} }
+	s.install_local(foo('1.0-1', 'one')) or { return error('at install_local: ${err.msg()}') }
+	s.install_local(FakePkg{
+		name:    'aurpkg'
+		version: '1.0-1'
+		files:   {
+			'usr/share/aurpkg/hello': 'one'
+		}
+	}) or { return error('at install_local aurpkg: ${err.msg()}') }
+	s.publish([foo('2.0-1', 'two')]) or { return error('at publish: ${err.msg()}') }
+	mut handle := alpm.initialize(s.path('root') + '/', s.path('db') + '/') or {
+		return error('at initialize: ${err.msg()}')
+	}
+	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	cfg_repos = [CfgRepo{
+		name:    'core'
+		kind:    'sync'
+		servers: ['file://' + s.path('repo')]
+	}]
+	init_repos(mut handle) or { return error('at init_repos: ${err.msg()}') }
+	// foo is the sync db's to upgrade; aurpkg the repos do not carry
+	mut foreign := foreign_pkgs(handle) or { return error('at foreign_pkgs: ${err.msg()}') }
+	assert foreign.map(it.get_name()) == ['aurpkg']
+	// the config's held packages stay out, libalpm's own ignore check
+	handle.option_add_ignore_pkg('aurpkg') or { return error('at add_ignore: ${err.msg()}') }
+	assert foreign_pkgs(handle)!.len == 0
+	// the ignore list lives on the handle, so a fresh one reads it all again
+	// (option_remove_ignore_pkg answers 1 for a removal, which its wrapper
+	// reports as an error)
+	mut fresh := alpm.initialize(s.path('root') + '/', s.path('db') + '/') or {
+		return error('at initialize: ${err.msg()}')
+	}
+	defer { fresh.release() or { went_on('release the alpm handle', err) } }
+	cfg_repos = [CfgRepo{
+		name:    'core'
+		kind:    'sync'
+		servers: ['file://' + s.path('repo')]
+	}]
+	init_repos(mut fresh) or { return error('at init_repos: ${err.msg()}') }
+	foreign = foreign_pkgs(fresh) or { return error('at foreign_pkgs2: ${err.msg()}') }
+	// a newer record is the upgrade; the same and an older are not offered,
+	// and a name the sync dbs carry is no candidate whatever its record says
+	found := {
+		'aurpkg': PackagePkgbuild{ name: 'aurpkg', version: '1.1-1' }
+		'foo':    PackagePkgbuild{ name: 'foo', version: '9.9-1' }
+	}
+	up := foreign_upgrades(foreign, found)
+	assert up.map(it.info.name) == ['aurpkg']
+	for v in ['0.9-1', '1.0-1'] {
+		assert foreign_upgrades(foreign, {
+			'aurpkg': PackagePkgbuild{ name: 'aurpkg', version: v }
+		}).len == 0
+	}
+}
+
+// a build installs what it makes, so download-only refuses the pkgbuild pass
+// before any of the run's work, as install's does
+fn test_upgrade_refuses_download_only_pkgbuild() ! {
+	s := fake_system('pkgupgdownonly')!
+	defer { os.rmdir_all(s.tmp) or {} }
+	s.install_local(foo('1.0-1', 'one'))!
+	s.publish([foo('2.0-1', 'two')])!
+	up := s.run('', fn () ! {
+		upgrade(ConfigUpgrade{ noconfirm: false, download_only: true, pkgbuild: true })!
+	})!
+	assert up.err.contains('download-only does not build pkgbuild packages'), up.err
+	// nothing of the run went ahead: the upgrade is not half-done
+	assert s.installed()!['foo']! == '1.0-1'
+}
+
+// --noconfirm would skip the per-package verification a pkgbuild build
+// needs — makepkg runs what the PKGBUILD says — so the pass is refused
+// before any of the run's work, naming the way to have it anyway
+fn test_upgrade_refuses_noconfirm_pkgbuild() ! {
+	s := fake_system('pkgupgnoconfirm')!
+	defer { os.rmdir_all(s.tmp) or {} }
+	s.install_local(foo('1.0-1', 'one'))!
+	s.publish([foo('2.0-1', 'two')])!
+	up := s.run('', fn () ! {
+		upgrade(ConfigUpgrade{ noconfirm: true, pkgbuild: true })!
+	})!
+	assert up.err.contains('the pkgbuild upgrades are asked about'), up.err
+	assert up.err.contains('--nopkgbuildconfirm'), up.err
+	// the refusal is said before the sync upgrade, not after it
+	assert s.installed()!['foo']! == '1.0-1'
+}
+
 // a mirror that lacks the package falls through to the next server: libalpm
 // tries a repo's servers in order, and a file the first one does not have
 // moves it on — the way a mirror that has not synced the archive yet is met.
@@ -2086,7 +2178,7 @@ fn test_a_mirror_without_the_package_falls_through_to_the_next() ! {
 	// retry, then completes
 	retries := up.of('download').filter(it['retry'] or { json2.Any(false) }.bool())
 	assert retries.len == 1
-	assert retries[0]['file'].str() == 'foo-2.0-1-any.pkg.tar'
+	assert (retries[0]['file'] or { json2.Any('') }).str() == 'foo-2.0-1-any.pkg.tar'
 	// the 404 the lagging mirror got is not said: a mirror served the file
 	said := up.of('message').filter(it['text'] or { json2.Any('') }.str().contains('failed retrieving'))
 	assert said.len == 0
@@ -2120,7 +2212,7 @@ fn test_verbose_says_the_fallback_error() ! {
 	assert s.installed()!['foo']! == '2.0-1'
 	said := up.of('message').filter(it['text'] or { json2.Any('') }.str().contains('failed retrieving'))
 	assert said.len == 1
-	assert said[0]['text'].str().contains('from disk')
+	assert (said[0]['text'] or { json2.Any('') }).str().contains('from disk')
 }
 
 // check is an assertion inside a run's closure, where a failed assert would
