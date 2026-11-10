@@ -1,6 +1,6 @@
 ## introduction
 
-[vpac](https://vpac.vorelabs.dev/) is *versatile* package manager based on [libalpm](https://man.archlinux.org/man/libalpm.3)
+[vpac](https://vpac.vorelabs.dev/) is a *versatile* package manager based on [libalpm](https://man.archlinux.org/man/libalpm.3)
 
 ## features
 
@@ -12,7 +12,7 @@ vpac not only posses full pacman parity, but also extends on top of it:
 - verification against the package's mtree, not just its file list (`vpac v -kk`), and of the local db and the sync dependencies (`vpac v -D`, `vpac v -DD`)
 - file lookup in the sync file dbs (`vpac f`), with regular expressions too
 - a json event protocol for other frontends (`--ui ipc`)
-- one config file, written in [blip](https://git.vorelabs.dev/vorelabs/blip), that can pull its mirror lists from files of their own
+- config file, written in [blip](https://git.vorelabs.dev/vorelabs/blip), that allows for powerful configuration
 
 ## quick start
 
