@@ -27,7 +27,9 @@ vpac s -r linux-lts    # search the sync databases
 ```
 
 `install.vsh` also asks whether to keep vpac's database, cache, keys and hooks
-in pacman's directories, and whether to turn libalpm's download sandbox off.
+in pacman's directories, whether to add the distro's repo of 32-bit libraries
+(`multilib` on arch, `lib32` on artix), and whether to turn libalpm's download
+sandbox off.
 Answer no to the first only if you mean to keep vpac's state apart from
 pacman's: a separate database does not know the packages pacman installed.
 
