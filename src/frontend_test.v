@@ -2051,6 +2051,76 @@ fn test_a_failed_refresh_is_an_error() ! {
 	assert se.err != ''
 	assert fy.err != ''
 	assert s.installed()!['foo']! == '1.0-1'
+	// no server left to fall through to: the held 404 is said, an error
+	said := se.of('message').filter(it['text'] or { json2.Any('') }.str().contains('failed retrieving'))
+	assert said.len == 1
+	assert said[0]['error'] or { json2.Any(false) }.bool()
+}
+
+// a mirror that lacks the package falls through to the next server: libalpm
+// tries a repo's servers in order, and a file the first one does not have
+// moves it on — the way a mirror that has not synced the archive yet is met.
+// the first server here serves the db alone, the way a lagging mirror does,
+// and the archive lives on the second
+fn test_a_mirror_without_the_package_falls_through_to_the_next() ! {
+	s := fake_system('fallback')!
+	defer { os.rmdir_all(s.tmp) or {} }
+	s.install_local(foo('1.0-1', 'one'))!
+	s.publish([foo('2.0-1', 'two')])!
+	// the lagging mirror: the db the primary serves, none of the archives
+	lag := s.path('lag')
+	os.mkdir_all(lag)!
+	os.cp(s.path('repo/core.db'), os.join_path(lag, 'core.db'))!
+	os.cp(s.path('repo/core.files'), os.join_path(lag, 'core.files'))!
+	up := s.run('', fn [s, lag] () ! {
+		cfg_repos = [CfgRepo{
+			name:    'core'
+			kind:    'sync'
+			servers: ['file://' + lag, 'file://' + s.path('repo')]
+		}]
+		upgrade(ConfigUpgrade{ noconfirm: true })!
+	})!
+	assert up.err == '', up.err
+	assert s.installed()!['foo']! == '2.0-1'
+	// the fallback is an event a frontend sees: the archive's download says
+	// retry, then completes
+	retries := up.of('download').filter(it['retry'] or { json2.Any(false) }.bool())
+	assert retries.len == 1
+	assert retries[0]['file'].str() == 'foo-2.0-1-any.pkg.tar'
+	// the 404 the lagging mirror got is not said: a mirror served the file
+	said := up.of('message').filter(it['text'] or { json2.Any('') }.str().contains('failed retrieving'))
+	assert said.len == 0
+}
+
+// --verbose says the mirror's 404 as it comes, even when the fallback finds
+// the file on the next mirror: the verbose log tells a run's whole story
+fn test_verbose_says_the_fallback_error() ! {
+	s := fake_system('fallbackverbose')!
+	defer { os.rmdir_all(s.tmp) or {} }
+	s.install_local(foo('1.0-1', 'one'))!
+	s.publish([foo('2.0-1', 'two')])!
+	lag := s.path('lag')
+	os.mkdir_all(lag)!
+	os.cp(s.path('repo/core.db'), os.join_path(lag, 'core.db'))!
+	os.cp(s.path('repo/core.files'), os.join_path(lag, 'core.files'))!
+	saved_verbose := verbose_flag
+	defer {
+		verbose_flag = saved_verbose
+	}
+	up := s.run('', fn [s, lag] () ! {
+		verbose_flag = true
+		cfg_repos = [CfgRepo{
+			name:    'core'
+			kind:    'sync'
+			servers: ['file://' + lag, 'file://' + s.path('repo')]
+		}]
+		upgrade(ConfigUpgrade{ noconfirm: true })!
+	})!
+	assert up.err == '', up.err
+	assert s.installed()!['foo']! == '2.0-1'
+	said := up.of('message').filter(it['text'] or { json2.Any('') }.str().contains('failed retrieving'))
+	assert said.len == 1
+	assert said[0]['text'].str().contains('from disk')
 }
 
 // check is an assertion inside a run's closure, where a failed assert would

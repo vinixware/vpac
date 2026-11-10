@@ -165,6 +165,12 @@ mut:
 	// send twice
 	dlast map[string]DownloadSent
 	plast ProgressEvent
+	// dfails holds the 'failed retrieving file' lines libalpm logged for
+	// mirrors that did not have a download: the line is logged before anyone
+	// knows a later mirror serves the file, so it is held until the download
+	// ends, and said only when no mirror served it. --verbose says it as it
+	// comes
+	dfails map[string]string
 }
 
 // TransUIOptions are what a command tells its TransUI
@@ -533,6 +539,7 @@ fn cb_download(ctx voidptr, filename &u8, event alpm.DownloadEventType, data voi
 			// and nothing was fetched, 0 a finished download, -1 an error. a
 			// download can finish before its first progress event, so the bar
 			// may not exist yet; only result 1 is labelled up to date
+			ui.download_ended(name, c.result == -1)
 			on_end := if c.result == 1 { '${name} is up to date' } else { '' }
 			bar := ui.download_bar(name, c.total, on_end, false)
 			bar.set(c.total)
@@ -548,6 +555,19 @@ fn (mut ui TransUI) restart_download_bar(name string) {
 	defer { ui.mu.unlock() }
 	mut bar := ui.dbars[name] or { return }
 	bar.set(0)
+}
+
+// download_ended releases the 'failed retrieving file' line a download held
+// while it fell through the mirrors: a download no mirror served says its
+// line as an error now, one a mirror served keeps it quiet
+fn (mut ui TransUI) download_ended(name string, failed bool) {
+	ui.mu.lock()
+	held := ui.dfails[name] or { '' }
+	ui.dfails.delete(name)
+	ui.mu.unlock()
+	if held != '' && failed {
+		ui.alpm_said(true, held)
+	}
 }
 
 // DownloadSent is what a download last reported under --ui ipc: its percent,
@@ -610,6 +630,9 @@ fn ipc_download(mut ui TransUI, name string, event alpm.DownloadEventType, data 
 		}
 		.completed {
 			c := unsafe { &alpm.DownloadEventCompleted(data) }
+			// the error goes out before the completed event, the order a
+			// frontend reads a failure in
+			ui.download_ended(name, c.result == -1)
 			emit(DownloadEvent{
 				file:       name
 				downloaded: c.total
@@ -812,6 +835,17 @@ fn alpm_log_line(ctx voidptr, level int, text &char) {
 	}
 	msg := unsafe { cstring_to_vstring(text) }.trim_space()
 	if msg == '' {
+		return
+	}
+	// a mirror that lacks a download is logged as an error before anyone
+	// knows a later mirror serves the file: without --verbose it is held
+	// until the download ends, and said as an error only when no mirror
+	// served it (download_ended)
+	if level == alpm_log_error && msg.starts_with("failed retrieving file '") && !verbose_on() {
+		file := msg.all_after("failed retrieving file '").all_before("'")
+		ui.mu.lock()
+		ui.dfails[file] = msg
+		ui.mu.unlock()
 		return
 	}
 	ui.alpm_said(level == alpm_log_error, msg)
