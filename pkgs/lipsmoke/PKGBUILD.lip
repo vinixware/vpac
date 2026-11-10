@@ -1,0 +1,35 @@
+(defpkgbuild lipsmoke
+  ;; — identity —
+  :pkgname "lipsmoke"
+  :pkgver  "1.0"
+  :pkgrel  1
+  :pkgdesc "a tiny smoke test that a lip package builds end to end"
+  :arch    '(:any)
+  :url     "https://example.org/lipsmoke"
+  :license "MIT"
+  ;; — dependencies —
+  :depends '("bash")
+  ;; — sources & integrity —
+  :source  '("lipsmoke.sh" "readme.txt")
+  :b2sums  '("0d2649f267def0d9a231544898208afd025f675015b38ad05e3806c136ec8ecd176fe29f3988b4be078e08c63f34178e966e15bfc17c7f738e86db0fb4107276"
+             "5eae74e3630b54f9271b53c7a1ad8b665e687efe08ec193b730ff36dc69c171021b2ecedcc6658e462c9f7c513bc87a76e0faf49326d60eb04d3323b36e72da1")
+  ;; — phases: one of each, including the loop/glob payoff —
+  :build
+  (lambda ()
+    (run "install -m755 lipsmoke.sh just")
+    (echo "lipsmoke: build finished"))
+  :package
+  (lambda ()
+    (run "install -Dm755 just ~a/usr/bin/lipsmoke" (pkgdir))
+    (for-each (lambda (doc)
+                (run "install -Dm644 ~a ~a/usr/share/doc/lipsmoke/~a" doc (pkgdir) doc))
+      (glob "*.txt"))
+    (echo "lipsmoke: package finished"))
+  ;; — .install hooks, inline; pacman hands the versions as arguments —
+  :pre-install
+  (lambda (newver)
+    (echo (format "lipsmoke: pre-installing ~a" newver))
+    (echo "lipsmoke: pre-done"))
+  :post-install
+  (lambda (newver)
+    (echo (format "lipsmoke: installed ~a, run lipsmoke for a hello" newver))))
