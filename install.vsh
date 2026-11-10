@@ -1,6 +1,7 @@
 #!/usr/bin/env v
 
 import os
+import term
 
 // install.vsh sets vpac's config up for a new user: it asks a few questions,
 // then writes /etc/vpac.d/config.lip and the mirror file the config requires,
@@ -335,8 +336,8 @@ fn config_text(a Answers, p Paths, d Distro) string {
   :parallel  ${a.parallel}
   :protocols ["https"]
   :user      "alpm"' +
-  if a.sandbox if { ':disable-sandbox true' } else { '' } +
-'
+  if a.sandbox { '  :disable-sandbox true' } else { '' } +
+')
 
 (options
   :root  "${a.root}"
