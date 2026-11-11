@@ -67,6 +67,10 @@ Repository failures retain their error type. Recoverable archive reads can be
 retried, and a failed group lookup does not hide groups after the database is
 repaired.
 
+Repository metadata warnings and errors reach frontends in source order. A bad
+entry reports its own parse failure, and a failed load exposes no partial cache.
+Newline-terminated final values and lists remain readable.
+
 `v test src` and `v test vmakepkg` run the test suites.
 
 ## docs

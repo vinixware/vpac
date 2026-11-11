@@ -2098,6 +2098,77 @@ fn test_repository_read_retry_recovers_packages_and_groups() ! {
 	assert !s.lock_left()
 }
 
+fn test_sync_metadata_warnings_and_final_newline_reach_frontends() ! {
+	s := fake_system('sync_metadata_warnings')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	path := s.path('db/sync/core.db')
+	bytes := archivefixtures.tar_bytes([
+		archivefixtures.Entry{ name: 'app-1.0-1/desc', text: '%NAME%\nwrong\n\n%FUTURE%\nignored\n\n%DESC%\na description\n\n%GROUPS%\ntools\n' },
+		archivefixtures.Entry{ name: 'loose-1.0-1', text: 'ignored' },
+	])
+	os.write_file_array(path, bytes)!
+	run := s.run('', fn () ! {
+		mut ui := new_trans_ui()
+		handle := init_handle(ui)!
+		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { ui.stop() }
+		db := handle.register_syncdb('core', 0)!
+		packages := pkgcache_of(handle, db)!
+		check(packages.pkgs().len == 2, 'both archive entries remain available')!
+		pkg := db.get_pkg('app') or { return error('missing repository package') }
+		check(pkg.get_desc() == 'a description', 'warning does not hide package metadata')!
+		check(pkg.get_groups().strs() == ['tools'], 'final newline terminates a metadata list')!
+	})!
+	assert run.err == '' && run.failed == 0, run.err
+	wanted := ['core database is inconsistent: name mismatch on package app',
+		"app: unknown key '%FUTURE%' in sync database", 'unknown database file: loose-1.0-1']
+	messages := run.of('message').filter(it['text']!.str() in wanted)
+	assert messages.map(it['text']!.str()) == wanted
+	assert messages.all(it['warning']!.bool())
+	assert messages[0]['error']!.bool()
+	assert !(messages[1]['error'] or { json2.Any(false) }).bool()
+	assert !(messages[2]['error'] or { json2.Any(false) }).bool()
+	assert os.read_bytes(path)! == bytes
+	assert !s.lock_left()
+}
+
+fn test_sync_metadata_errors_report_each_bad_entry_without_a_partial_cache() ! {
+	s := fake_system('sync_metadata_errors')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	path := s.path('db/sync/core.db')
+	bytes := archivefixtures.tar_bytes([
+		archivefixtures.Entry{ name: 'app-1.0-1/desc', text: '%FILENAME%\n/illegal\n\n' },
+		archivefixtures.Entry{ name: 'next-1.0-1/desc', text: '%VERSION%\nwrong\n\n%DATA%\ninvalid\n\n' },
+		archivefixtures.Entry{ name: 'last-1.0-1/desc', text: '%DESC%\nlast package\n\n' },
+	])
+	os.write_file_array(path, bytes)!
+	run := s.run('', fn () ! {
+		mut ui := new_trans_ui()
+		handle := init_handle(ui)!
+		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { ui.stop() }
+		db := handle.register_syncdb('core', 0)!
+		if _ := pkgcache_of(handle, db) {
+			return error('accepted malformed metadata')
+		} else {
+			target_error(err.msg())
+		}
+		if _ := db.get_pkgcache() { return error('retained a partial repository cache') }
+		check(handle.errno() == .db_invalid, 'malformed metadata keeps the database invalid')!
+	})!
+	assert run.err == '' && run.failed == 1, run.err
+	wanted := ['core database is inconsistent: filename of package app is illegal',
+		"could not parse package description file 'app-1.0-1/desc' from db 'core'",
+		'core database is inconsistent: version mismatch on package next',
+		"could not parse package description file 'next-1.0-1/desc' from db 'core'"]
+	messages := run.of('message').filter(it['text']!.str() in wanted)
+	assert messages.map(it['text']!.str()) == wanted
+	assert messages.all(it['warning']!.bool() && it['error']!.bool())
+	assert target_errors(run).len == 1
+	assert os.read_bytes(path)! == bytes
+	assert !s.lock_left()
+}
+
 fn test_info_scopes_and_satisfiers() ! {
 	s := fake_system('infoscope')!
 	defer { os.rmdir_all(s.tmp) or {} }
