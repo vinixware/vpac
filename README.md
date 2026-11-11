@@ -41,6 +41,10 @@ suite deliberately keeps libalpm as an independent test reference.
 
 The native backend switch is implemented; its complete public behavior and
 logging audit remains tracked in [alpm.v issue #1](https://git.vorelabs.dev/diviocity/alpm.v/issues/1).
+Changing a package's install reason preserves historical `md5`, `sha256` and
+`pgp` validation markers in the local database. The engine's explicit legacy MD5
+queries remain available; normal transactions use its current SHA256/signature
+policy.
 
 `v test src` and `v test vmakepkg` run the test suites.
 

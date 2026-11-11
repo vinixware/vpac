@@ -484,6 +484,24 @@ fn test_mark_ends_with_a_done_event() ! {
 	assert !s.lock_left()
 }
 
+fn test_mark_preserves_legacy_md5_verification_history() ! {
+	s := fake_system('mark_legacy_md5')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove test root', err) } }
+	s.install_local(foo('1.0-1', 'one'))!
+	desc := s.path('db/local/foo-1.0-1/desc')
+	os.write_file(desc, os.read_file(desc)! + '%VALIDATION%\nmd5\nsha256\npgp\n\n')!
+	run := s.run('', fn () ! {
+		mark(ConfigMark{ reason: 'd', query: ['foo'] })!
+	})!
+	assert run.err == '', run.err
+	assert s.reason_of('foo')! == .depend
+	recorded := os.read_file(desc)!
+	assert recorded.contains('\nmd5\n')
+	assert recorded.contains('\nsha256\n')
+	assert recorded.contains('\npgp\n')
+	assert !s.lock_left()
+}
+
 fn test_declined_transaction_sends_no_done() ! {
 	s := fake_system('decline')!
 	defer { os.rmdir_all(s.tmp) or {} }
