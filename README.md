@@ -75,6 +75,10 @@ Package-file info reports metadata warnings and retains the distinction between
 invalid package metadata and an archive read failure. A malformed mtree falls
 back to scanning the package's file list without rejecting a readable archive.
 
+Raw signature failures deliver their GPGME error before the frontend's target
+error. Embedded signature checks use the recorded package filename and work
+without a package cache.
+
 `v test src` and `v test vmakepkg` run the test suites.
 
 ## docs

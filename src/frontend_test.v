@@ -2,7 +2,9 @@ module main
 
 import alpm
 import alpm.tests.archivefixtures
+import alpm.tests.signaturefixtures
 import crypto.sha256
+import encoding.base64
 import json2
 import net.http
 import net.urllib
@@ -1919,6 +1921,81 @@ fn test_bad_package_mtree_falls_back_without_rejecting_the_archive() ! {
 	})!
 	assert run.err == '' && run.failed == 0, run.err
 	assert os.read_bytes(path)! == bytes
+	assert !s.lock_left()
+}
+
+fn test_raw_signature_failure_reaches_the_frontend_before_its_target_error() ! {
+	s := fake_system('raw_signature_error')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	defer { signaturefixtures.cleanup(s.path('gpg')) or { went_on('remove the test keyring', err) } }
+	path := s.path('repo/app.pkg.tar')
+	bytes := archivefixtures.tar_bytes([archivefixtures.Entry{ name: '.PKGINFO', text: 'pkgname = app\npkgver = 1-1\n' }])
+	os.write_file_array(path, bytes)!
+	os.write_file(path + '.sig', '')!
+	run := s.run('', fn [path] () ! {
+		mut ui := new_trans_ui()
+		handle := init_handle(ui)!
+		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { ui.stop() }
+		pkg := handle.pkg_load(path, 0, 0)!
+		defer { pkg.free_pkg() or { went_on('free the test package', err) } }
+		if result := pkg.check_pgp_signature() {
+			result.cleanup()!
+			return error('accepted an empty signature')
+		}
+		check(handle.errno() == .gpgme, 'raw signature failure retains its error kind')!
+		target_error('signature check failed: ' + handle.errno().strerror())
+	})!
+	assert run.err == '' && run.failed == 1, run.err
+	messages := run.of('message').filter(it['text']!.str().starts_with('GPGME error:'))
+	assert messages.len == 1
+	assert messages[0]['warning']!.bool() && messages[0]['error']!.bool()
+	ordered := run.events.filter(it['type']!.str() in ['message', 'error'])
+	assert ordered.len == 2
+	assert ordered[0]['type']!.str() == 'message'
+	assert ordered[1]['type']!.str() == 'error'
+	assert target_errors(run) == ['signature check failed: ' + alpm.Errno.gpgme.strerror()]
+	assert os.read_bytes(path)! == bytes
+	assert os.read_file(path + '.sig')! == ''
+	assert !s.lock_left()
+}
+
+fn test_embedded_signature_verifies_the_recorded_file_without_a_package_cache() ! {
+	s := fake_system('embedded_signature_no_cache')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	ring := signaturefixtures.create(s.path('verification-keys'))!
+	defer { signaturefixtures.cleanup(ring.path) or { went_on('remove the test keyring', err) } }
+	path := s.path('signed.pkg.tar')
+	bytes := archivefixtures.tar_bytes([archivefixtures.Entry{ name: '.PKGINFO', text: 'pkgname = app\npkgver = 1-1\n' }])
+	os.write_file_array(path, bytes)!
+	ring.sign(path, [ring.fingerprint], false)!
+	signature := os.read_bytes(path + '.sig')!
+	archivefixtures.write(s.path('db/sync/metadata.db'), [archivefixtures.Entry{ name: 'app-1-1/desc', text: '%FILENAME%\nsigned.pkg.tar\n\n%PGPSIG%\n${base64.encode(signature)}\n\n' }], false)!
+	root := s.tmp
+	home := ring.path
+	fingerprint := ring.fingerprint
+	run := s.run('', fn [root, home, fingerprint] () ! {
+		previous := os.getwd()
+		os.chdir(root)!
+		defer { os.chdir(previous) or { went_on('restore the test directory', err) } }
+		mut ui := new_trans_ui()
+		handle := init_handle(ui)!
+		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { ui.stop() }
+		handle.option_set_gpgdir(home)!
+		handle.option_set_cachedirs(unsafe { nil })!
+		db := handle.register_syncdb('metadata', 0)!
+		pkg := db.get_pkg('app') or { return error('missing repository package') }
+		result := pkg.check_pgp_signature() or { return error('could not verify the recorded package file') }
+		defer { result.cleanup() or { went_on('clean up the signature result', err) } }
+		check(handle.errno() == .ok && result.count == 1, 'embedded signature is verified')!
+		check(unsafe { cstring_to_vstring(result.results[0].key.fingerprint) } == fingerprint, 'signature belongs to the fixture key')!
+		check(unsafe { result.results[0].key.data != nil }, 'signature retains the actual key data')!
+	})!
+	assert run.err == '' && run.failed == 0, run.err
+	assert os.ls(s.path('cache'))!.len == 0
+	assert os.read_bytes(path)! == bytes
+	assert os.read_bytes(path + '.sig')! == signature
 	assert !s.lock_left()
 }
 
