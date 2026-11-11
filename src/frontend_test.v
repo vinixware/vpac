@@ -1,6 +1,7 @@
 module main
 
 import alpm
+import alpm.tests.archivefixtures
 import crypto.sha256
 import json2
 import net.http
@@ -2024,6 +2025,76 @@ fn test_info_accepts_the_source_unsigned_local_version_format() ! {
 	assert run.err == '' && run.failed == 0, run.err
 	assert run.of('info').len == 1
 	assert os.read_file(path)! == text
+	assert !s.lock_left()
+}
+
+fn test_repository_cache_preserves_initial_and_cached_failure_kinds() ! {
+	s := fake_system('repo_cache_kinds')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	path := s.path('db/sync/core.db')
+	text := '\xff\x00not-an-archive'
+	os.write_file(path, text)!
+	run := s.run('', fn () ! {
+		mut ui := new_trans_ui()
+		handle := init_handle(ui)!
+		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { ui.stop() }
+		db := handle.register_syncdb('core', 0)!
+		for kind in [alpm.Errno.db_open, .db_invalid] {
+			if _ := pkgcache_of(handle, db) {
+				return error('accepted a corrupt repository')
+			} else {
+				check(handle.errno() == kind, 'repository cache failure kind is preserved')!
+				target_error(err.msg())
+			}
+		}
+	})!
+	assert run.err == '' && run.failed == 2, run.err
+	errors := target_errors(run)
+	assert errors.len == 2
+	assert errors[0].contains(alpm.Errno.db_open.strerror())
+	assert errors[1].contains(alpm.Errno.db_invalid.strerror())
+	assert !errors[1].contains(alpm.Errno.db_invalid_sig.strerror())
+	assert run.of('message').any(it['text']!.str().starts_with('could not open file ' + path + ':'))
+	assert os.read_file(path)! == text
+	assert !s.lock_left()
+}
+
+fn test_repository_read_retry_recovers_packages_and_groups() ! {
+	s := fake_system('repo_cache_retry')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	path := s.path('db/sync/core.db')
+	good := archivefixtures.tar_bytes([
+		archivefixtures.Entry{ name: 'app-1.0-1/desc', text: '%FILENAME%\napp.pkg.tar\n\n%GROUPS%\ntools\n\n' },
+		archivefixtures.Entry{ name: 'next-1.0-1/desc', text: '%FILENAME%\nnext.pkg.tar\n\n' },
+	])
+	os.write_file_array(path, good[..1124])!
+	run := s.run('', fn [path, good] () ! {
+		mut ui := new_trans_ui()
+		handle := init_handle(ui)!
+		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { ui.stop() }
+		db := handle.register_syncdb('core', 0)!
+		if _ := pkgcache_of(handle, db) {
+			return error('accepted a truncated repository')
+		} else {
+			check(handle.errno() == .libarchive, 'archive read failure is preserved')!
+			target_error(err.msg())
+		}
+		check(db.get_valid()!, 'header-read failure permits retry')!
+		if _ := db.get_group('tools') {
+			return error('accepted groups from a truncated repository')
+		}
+		check(handle.errno() == .libarchive, 'failed group load preserves the read error')!
+		os.write_file_array(path, good)!
+		recovered := pkgcache_of(handle, db)!
+		check(recovered.pkgs().len == 2, 'retry recovered both packages')!
+		group := db.get_group('tools') or { return error('retry hid the package group') }
+		check(group.get_name() == 'tools', 'retry recovered the group')!
+	})!
+	assert run.err == '' && run.failed == 1, run.err
+	assert target_errors(run).len == 1
+	assert os.read_bytes(path)! == good
 	assert !s.lock_left()
 }
 

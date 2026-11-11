@@ -63,6 +63,10 @@ Local database initialization honors the process umask and checks version-file
 writes. A regular file at the local database path is reported as an open error
 and is preserved. Initialization errors include their cause.
 
+Repository failures retain their error type. Recoverable archive reads can be
+retried, and a failed group lookup does not hide groups after the database is
+repaired.
+
 `v test src` and `v test vmakepkg` run the test suites.
 
 ## docs
