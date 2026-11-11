@@ -678,6 +678,34 @@ fn test_url_install_refuses_a_bad_signature_beside_it() ! {
 	assert !s.lock_left()
 }
 
+fn test_url_install_uses_the_next_cache_after_a_file_and_reports_warnings() ! {
+	s := fake_system('url_cache_file')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	s.publish([foo('1.0-1', 'one')])!
+	bad_cache := s.path('bad-cache')
+	good_cache := s.path('cache')
+	os.write_file(bad_cache, 'keep this file')!
+	url := 'file://' + s.path('repo/foo-1.0-1-any.pkg.tar')
+	run := s.run('', fn [url, bad_cache, good_cache] () ! {
+		cfg_cachedirs = [bad_cache, good_cache]
+		install(ConfigInstall{ noconfirm: true, query: [url] })!
+	})!
+	assert run.err == '', run.err
+	assert run.done()!['action']!.str() == 'installed'
+	assert os.read_file(bad_cache)! == 'keep this file'
+	assert os.exists(s.path('cache/foo-1.0-1-any.pkg.tar'))
+	assert os.read_file(s.path('root/usr/share/foo/hello'))! == 'one'
+	created := run.events.filter(it['type']!.str() == 'message' && it['text']!.str().contains('cache exists, creating'))
+	assert created.len > 0
+	assert created.all(it['warning']!.bool())
+	lookups := run.events.filter(it['type']!.str() == 'message' && it['text']!.str().contains("could not open '${bad_cache}/"))
+	assert lookups.len > 0
+	assert lookups.all(it['warning']!.bool())
+	kinds := run.events.map(it['type']!.str())
+	assert kinds.index('download') > run.events.index(created[0])
+	assert !s.lock_left()
+}
+
 fn test_find_refresh_takes_the_full_handle() ! {
 	s := fake_system('findhandle')!
 	defer { os.rmdir_all(s.tmp) or {} }

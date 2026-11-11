@@ -46,6 +46,11 @@ Changing a package's install reason preserves historical `md5`, `sha256` and
 queries remain available; normal transactions use its current SHA256/signature
 policy.
 
+Cache selection skips entries that cannot serve as writable directories and
+tries the next configured cache. An existing file at a cache path is preserved;
+it is not treated as a directory just because mkdir reports that it exists.
+Cache warnings are delivered through the terminal and IPC message channel.
+
 `v test src` and `v test vmakepkg` run the test suites.
 
 ## docs
