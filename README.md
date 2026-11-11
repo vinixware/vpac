@@ -79,6 +79,11 @@ Raw signature failures deliver their GPGME error before the frontend's target
 error. Embedded signature checks use the recorded package filename and work
 without a package cache.
 
+Database signature checks report missing signatures and trust rejection before
+their target error. Key import questions use the existing frontend protocol;
+declining them leaves the keyring unchanged. Package metadata follows the source
+archive block boundaries, including embedded NUL handling.
+
 `v test src` and `v test vmakepkg` run the test suites.
 
 ## docs

@@ -12,6 +12,8 @@ import os
 import testdb
 import time
 
+fn C.stat(&char, &C.stat) i32
+
 fn test_prepare_conflict_keeps_its_error_kind_after_copying_names() ! {
 	s := fake_system('prepare_conflict_kind')!
 	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
@@ -1996,6 +1998,150 @@ fn test_embedded_signature_verifies_the_recorded_file_without_a_package_cache() 
 	assert os.ls(s.path('cache'))!.len == 0
 	assert os.read_bytes(path)! == bytes
 	assert os.read_bytes(path + '.sig')! == signature
+	assert !s.lock_left()
+}
+
+fn test_database_signature_requirement_reaches_frontends() ! {
+	s := fake_system('database_signature_requirement')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	path := s.path('db/sync/core.db')
+	bytes := archivefixtures.tar_bytes([archivefixtures.Entry{ name: 'app-1-1/desc', text: '%DESC%\napp\n\n' }])
+	os.write_file_array(path, bytes)!
+	for level in [1024, 3072] {
+		run := s.run('', fn [level] () ! {
+			mut ui := new_trans_ui()
+			handle := init_handle(ui)!
+			defer { handle.release() or { went_on('release the alpm handle', err) } }
+			defer { ui.stop() }
+			db := handle.register_syncdb('core', level)!
+			if level == 1024 {
+				if _ := db.get_valid() {
+					return error('accepted a missing required database signature')
+				}
+				check(handle.errno() == .db_invalid_sig, 'required signature keeps its failure kind')!
+				target_error('database signature rejected: ' + handle.errno().strerror())
+			} else {
+				check(db.get_valid()!, 'optional database signature may be absent')!
+			}
+		})!
+		assert run.err == '', run.err
+		assert run.failed == if level == 1024 { 1 } else { 0 }
+		messages := run.of('message').filter(it['text']!.str() == 'core: missing required signature')
+		assert messages.len == if level == 1024 { 1 } else { 0 }
+		if messages.len > 0 {
+			assert messages[0]['warning']!.bool() && messages[0]['error']!.bool()
+		}
+		assert run.of('question').len == 0
+	}
+	assert os.read_bytes(path)! == bytes
+	assert !os.exists(path + '.sig')
+	assert !s.lock_left()
+}
+
+fn test_database_marginal_trust_policy_reports_its_reason() ! {
+	s := fake_system('database_signature_trust')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	ring := signaturefixtures.create(s.path('verification-keys'))!
+	defer { signaturefixtures.cleanup(ring.path) or { went_on('remove the test keyring', err) } }
+	path := s.path('db/sync/core.db')
+	bytes := archivefixtures.tar_bytes([archivefixtures.Entry{ name: 'app-1-1/desc', text: '%DESC%\napp\n\n' }])
+	os.write_file_array(path, bytes)!
+	ring.sign(path, [ring.fingerprint], false)!
+	ring.trust(ring.fingerprint, 4)!
+	signature := os.read_bytes(path + '.sig')!
+	home := ring.path
+	for level in [1024, 5120] {
+		run := s.run('', fn [home, level] () ! {
+			mut ui := new_trans_ui()
+			handle := init_handle(ui)!
+			defer { handle.release() or { went_on('release the alpm handle', err) } }
+			defer { ui.stop() }
+			handle.option_set_gpgdir(home)!
+			db := handle.register_syncdb('core', level)!
+			if level == 1024 {
+				if _ := db.get_valid() { return error('accepted disallowed marginal trust') }
+				target_error('database signature rejected: ' + handle.errno().strerror())
+			} else {
+				check(db.get_valid()!, 'configured marginal trust is accepted')!
+			}
+		})!
+		assert run.err == '', run.err
+		assert run.failed == if level == 1024 { 1 } else { 0 }
+		messages := run.of('message').filter(it['text']!.str() == 'core: signature from "Native ALPM Fixture <alpm-fixture@example.invalid>" is marginal trust')
+		assert messages.len == if level == 1024 { 1 } else { 0 }
+		assert run.of('question').len == 0
+	}
+	assert os.read_bytes(path)! == bytes
+	assert os.read_bytes(path + '.sig')! == signature
+	assert !s.lock_left()
+}
+
+fn test_declined_database_key_import_is_reported_without_importing_the_key() ! {
+	s := fake_system('database_key_decline')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	signer := signaturefixtures.create(s.path('signer-keys'))!
+	defer { signaturefixtures.cleanup(signer.path) or { went_on('remove the signing keyring', err) } }
+	verifier := signaturefixtures.empty(s.path('verification-keys'))!
+	defer { signaturefixtures.cleanup(verifier.path) or { went_on('remove the verification keyring', err) } }
+	path := s.path('db/sync/core.db')
+	bytes := archivefixtures.tar_bytes([archivefixtures.Entry{ name: 'app-1-1/desc', text: '%DESC%\napp\n\n' }])
+	os.write_file_array(path, bytes)!
+	signer.sign(path, [signer.fingerprint], false)!
+	signature := os.read_bytes(path + '.sig')!
+	home := verifier.path
+	run := s.run('{"id": 1, "answer": false}\n', fn [home] () ! {
+		mut ui := new_trans_ui()
+		handle := init_handle(ui)!
+		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { ui.stop() }
+		handle.option_set_gpgdir(home)!
+		db := handle.register_syncdb('core', 1024)!
+		if _ := db.get_valid() {
+			return error('accepted a signature after key import was declined')
+		}
+		target_error('database signature rejected: ' + handle.errno().strerror())
+	})!
+	assert run.err == '' && run.failed == 1, run.err
+	questions := run.of('question')
+	assert questions.len == 1
+	assert questions[0]['question']!.str() == 'confirm'
+	assert questions[0]['msg']!.str().starts_with('import pgp key ')
+	assert questions[0]['msg']!.str().contains(signer.fingerprint[signer.fingerprint.len - 16..])
+	messages := run.of('message').filter(it['text']!.str().starts_with('core: key "') && it['text']!.str().ends_with('" is unknown'))
+	assert messages.len == 1
+	ordered := run.events.filter(it['type']!.str() in ['message', 'question', 'error'])
+	assert ordered.map(it['type']!.str()) == ['message', 'question', 'error']
+	assert !verifier.gpg(['--with-colons', '--list-keys'])!.contains(signer.fingerprint)
+	assert os.read_bytes(path)! == bytes
+	assert os.read_bytes(path + '.sig')! == signature
+	assert !s.lock_left()
+}
+
+fn test_package_info_preserves_metadata_at_the_source_archive_block_boundary() ! {
+	s := fake_system('package_metadata_block_boundary')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	path := s.path('repo/app.pkg.tar')
+	os.write_file(path, '')!
+	mut stat := C.stat{}
+	assert C.stat(unsafe { &char(path.str) }, &stat) == 0
+	block_size := if stat.st_blksize > u64(C.BUFSIZ) { int(stat.st_blksize) } else { int(C.BUFSIZ) }
+	prefix := 'pkgname = app\npkgver = 1-1\npkgdesc = '
+	text := prefix + 'x'.repeat(block_size - 512 - 10 - prefix.len) + '\x00pkgname = changed\n'
+	bytes := archivefixtures.tar_bytes([archivefixtures.Entry{ name: '.PKGINFO', text: text }])
+	os.write_file_array(path, bytes)!
+	run := s.run('', fn [path] () ! {
+		info(ConfigInfo{ file: true, fields: 'name,version', query: [path] })!
+	})!
+	assert run.err == '' && run.failed == 0, run.err
+	assert run.of('info').len == 1
+	mut fields := map[string]string{}
+	for raw in run.of('info')[0]['fields']!.as_array() {
+		field := raw.as_map()
+		fields[field['field']!.str()] = field['value']!.str()
+	}
+	assert fields['name'] == 'changed'
+	assert fields['version'] == '1-1'
+	assert os.read_bytes(path)! == bytes
 	assert !s.lock_left()
 }
 
