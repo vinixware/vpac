@@ -1971,6 +1971,62 @@ fn test_local_cache_read_failure_is_reported_and_can_be_retried() ! {
 	assert !s.lock_left()
 }
 
+fn test_local_database_file_reports_an_open_error_without_replacing_it() ! {
+	s := fake_system('local_db_file')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	path := s.path('db/local')
+	os.rmdir_all(path)!
+	os.write_file(path, 'keep this file')!
+	run := s.run('', fn () ! {
+		info(ConfigInfo{ fields: 'name', query: ['local/app'] }) or {
+			check(err.code() == int(alpm.Errno.db_open), 'initialization error kind is preserved')!
+			return err
+		}
+	})!
+	assert run.err.contains(alpm.Errno.db_open.strerror()), run.err
+	assert run.of('info').len == 0
+	assert os.read_file(path)! == 'keep this file'
+	assert !s.lock_left()
+}
+
+fn test_empty_database_creation_does_not_reopen_a_write_only_version_file() ! {
+	s := fake_system('local_db_umask')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	version := s.path('db/local/ALPM_DB_VERSION')
+	os.rm(version)!
+	run := s.run('', fn () ! {
+		prior := C.umask(0o444)
+		defer { C.umask(prior) }
+		mut ui := new_trans_ui()
+		handle := init_handle(ui)!
+		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { ui.stop() }
+		packages := local_pkgcache(handle)!
+		check(packages.pkgs().len == 0, 'new local database is empty')!
+	})!
+	assert run.err == '' && run.failed == 0, run.err
+	assert os.stat(version)!.mode & 0o777 == 0o222
+	os.chmod(version, 0o644)!
+	assert os.read_file(version)! == '9\n'
+	assert !s.lock_left()
+}
+
+fn test_info_accepts_the_source_unsigned_local_version_format() ! {
+	s := fake_system('local_db_numeric_version')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	s.install_local(fake_pkg('app', '1.0-1', []))!
+	path := s.path('db/local/ALPM_DB_VERSION')
+	text := '-${u64(C.SIZE_MAX) - 8} trailing\n'
+	os.write_file(path, text)!
+	run := s.run('', fn () ! {
+		info(ConfigInfo{ fields: 'name,version', query: ['local/app'] })!
+	})!
+	assert run.err == '' && run.failed == 0, run.err
+	assert run.of('info').len == 1
+	assert os.read_file(path)! == text
+	assert !s.lock_left()
+}
+
 fn test_info_scopes_and_satisfiers() ! {
 	s := fake_system('infoscope')!
 	defer { os.rmdir_all(s.tmp) or {} }

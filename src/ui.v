@@ -890,7 +890,7 @@ fn flag_answer(yes bool) i32 {
 // and the configured parallel download count
 fn init_handle(ui &TransUI) !&alpm.Handle {
 	handle := alpm.initialize(root_path, db_path) or {
-		return error('failed to initialize alpm')
+		return error_with_code('failed to initialize alpm: ${err.msg()}', err.code())
 	}
 	handle.option_set_dlcb(cb_download, voidptr(ui))!
 	handle.option_set_progresscb(cb_progress, voidptr(ui))!
