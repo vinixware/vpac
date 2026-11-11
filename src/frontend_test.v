@@ -2088,20 +2088,9 @@ fn test_pkgbuild_upgrade_pass_picks_the_foreign_newer_ones() ! {
 	// the config's held packages stay out, libalpm's own ignore check
 	handle.option_add_ignore_pkg('aurpkg') or { return error('at add_ignore: ${err.msg()}') }
 	assert foreign_pkgs(handle)!.len == 0
-	// the ignore list lives on the handle, so a fresh one reads it all again
-	// (option_remove_ignore_pkg answers 1 for a removal, which its wrapper
-	// reports as an error)
-	mut fresh := alpm.initialize(s.path('root') + '/', s.path('db') + '/') or {
-		return error('at initialize: ${err.msg()}')
-	}
-	defer { fresh.release() or { went_on('release the alpm handle', err) } }
-	cfg_repos = [CfgRepo{
-		name:    'core'
-		kind:    'sync'
-		servers: ['file://' + s.path('repo')]
-	}]
-	init_repos(mut fresh) or { return error('at init_repos: ${err.msg()}') }
-	foreign = foreign_pkgs(fresh) or { return error('at foreign_pkgs2: ${err.msg()}') }
+	handle.option_remove_ignore_pkg('aurpkg') or { return error('at remove_ignore: ${err.msg()}') }
+	foreign = foreign_pkgs(handle) or { return error('at foreign_pkgs2: ${err.msg()}') }
+	assert foreign.map(it.get_name()) == ['aurpkg']
 	// a newer record is the upgrade; the same and an older are not offered,
 	// and a name the sync dbs carry is no candidate whatever its record says
 	found := {
