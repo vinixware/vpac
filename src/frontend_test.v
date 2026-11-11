@@ -1889,6 +1889,88 @@ fn test_info_delivers_a_missing_metadata_file_error_without_writing_the_db() ! {
 	assert !s.lock_left()
 }
 
+fn test_info_reports_invalid_and_duplicate_local_entries() ! {
+	s := fake_system('info_local_entries')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	s.install_local(fake_pkg('app', '1.0-1', []))!
+	os.mkdir(s.path('db/local/broken'))!
+	os.mkdir(s.path('db/local/app-2.0-1'))!
+	before := os.read_file(s.path('db/local/app-1.0-1/desc'))!
+	run := s.run('', fn () ! {
+		info(ConfigInfo{ fields: 'name,version', query: ['local/app'] })!
+	})!
+	assert run.err == '' && run.failed == 0, run.err
+	assert run.of('info').len == 1
+	for text in ["invalid name for database entry 'broken'", "duplicated database entry 'app'"] {
+		messages := run.of('message').filter(it['text']!.str() == text)
+		assert messages.len == 1, text
+		assert messages[0]['warning']!.bool()
+		assert messages[0]['error']!.bool()
+	}
+	assert os.read_file(s.path('db/local/app-1.0-1/desc'))! == before
+	assert os.is_dir(s.path('db/local/broken'))
+	assert os.is_dir(s.path('db/local/app-2.0-1'))
+	assert !os.exists(s.path('db/local/app-2.0-1/desc'))
+	assert !s.lock_left()
+}
+
+struct LocalCacheReadFault {
+	path string
+mut:
+	closed bool
+}
+
+fn local_cache_read_fault_log(context voidptr, level alpm.LogLevel, message &u8) {
+	mut fault := unsafe { &LocalCacheReadFault(context) }
+	if fault.closed || !level.has(.function) { return }
+	if unsafe { cstring_to_vstring(message) } != 'loading package data for app : level=0x1\n' {
+		return
+	}
+	for name in os.ls('/proc/self/fd') or {
+		assert false, err.msg()
+		[]string{}
+	} {
+		actual := os.readlink('/proc/self/fd/' + name) or { continue }
+		if actual == fault.path {
+			assert C.close(i32(name.int())) == 0
+			fault.closed = true
+			break
+		}
+	}
+	assert fault.closed
+}
+
+fn test_local_cache_read_failure_is_reported_and_can_be_retried() ! {
+	s := fake_system('local_cache_read_fault')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	s.install_local(fake_pkg('app', '1.0-1', []))!
+	before := os.read_file(s.path('db/local/app-1.0-1/desc'))!
+	mut fault := &LocalCacheReadFault{ path: s.path('db/local') }
+	run := s.run('', fn [fault] () ! {
+		mut ui := new_trans_ui()
+		handle := init_handle(ui)!
+		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { ui.stop() }
+		handle.option_set_logcb_line(local_cache_read_fault_log, fault)!
+		mut failed := false
+		if _ := local_pkgcache(handle) {
+			return error('accepted an incomplete local cache')
+		} else {
+			target_error(err.msg())
+			failed = true
+		}
+		check(failed, 'the failed cache was reported')!
+		recovered := local_pkgcache(handle)!
+		check(recovered.pkgs().len == 1, 'retry recovered the installed package')!
+	})!
+	assert fault.closed
+	assert run.err == '' && run.failed == 1, run.err
+	messages := target_errors(run).filter(it.starts_with('could not read the packages of local:'))
+	assert messages.len == 1
+	assert os.read_file(s.path('db/local/app-1.0-1/desc'))! == before
+	assert !s.lock_left()
+}
+
 fn test_info_scopes_and_satisfiers() ! {
 	s := fake_system('infoscope')!
 	defer { os.rmdir_all(s.tmp) or {} }

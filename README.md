@@ -55,6 +55,10 @@ Local metadata warnings and errors use the same message channel. Package info
 keeps fields parsed before a metadata load fails; transactions still reject
 failed loads.
 
+Installed-package cache reads report invalid or duplicate entries and reject
+directory read failures rather than accepting a partial package list. Symlinked
+local package entries remain excluded.
+
 `v test src` and `v test vmakepkg` run the test suites.
 
 ## docs
