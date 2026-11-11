@@ -9,6 +9,26 @@ import os
 import testdb
 import time
 
+fn test_prepare_conflict_keeps_its_error_kind_after_copying_names() ! {
+	s := fake_system('prepare_conflict_kind')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	testdb.write_local(s.path('db'), [testdb.Pkg{ name: 'old', conflicts: ['new'] }])!
+	s.publish([FakePkg{ name: 'new' }])!
+	handle := alpm.initialize(s.path('root'), s.path('db'))!
+	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	db := handle.register_syncdb('core', 0)!
+	trans_begin(handle, .nolock)!
+	defer { trans_cleanup(handle) }
+	handle.add_pkg(db.get_pkg('new') or { return error('missing new package') })!
+	trans_prepare_checked(handle) or {
+		assert err.code() == int(alpm.Errno.conflicting_deps)
+		assert err.msg().contains('unresolvable package conflicts:')
+		assert err.msg().contains('new and old are in conflict')
+		return
+	}
+	assert false, 'the conflicting transaction was accepted'
+}
+
 #include <stdio_ext.h>
 
 fn C.__fpurge(stream &C.FILE)

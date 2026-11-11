@@ -201,8 +201,9 @@ fn trans_prepare_checked(handle &alpm.Handle) ! {
 		if problems.len == 0 {
 			return err
 		}
-		// the errno is still the prepare's: nothing called libalpm since
-		return error(prepare_problem_lines(handle.errno(), problems).join('\n'))
+		// copying conflict package names can reset the handle's mutable errno.
+		kind := unsafe { alpm.Errno(err.code()) }
+		return error_with_code(prepare_problem_lines(kind, problems).join('\n'), err.code())
 	}
 }
 
