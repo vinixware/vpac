@@ -1953,12 +1953,85 @@ fn test_raw_signature_failure_reaches_the_frontend_before_its_target_error() ! {
 	assert messages.len == 1
 	assert messages[0]['warning']!.bool() && messages[0]['error']!.bool()
 	ordered := run.events.filter(it['type']!.str() in ['message', 'error'])
-	assert ordered.len == 2
+	assert ordered.len == 3
 	assert ordered[0]['type']!.str() == 'message'
-	assert ordered[1]['type']!.str() == 'error'
+	assert ordered[0]['text']!.str() == "Public keyring not found; have you run 'pacman-key --init'?"
+	assert ordered[0]['warning']!.bool() && !(ordered[0]['error'] or { json2.Any(false) }).bool()
+	assert ordered[1]['type']!.str() == 'message'
+	assert ordered[2]['type']!.str() == 'error'
 	assert target_errors(run) == ['signature check failed: ' + alpm.Errno.gpgme.strerror()]
 	assert os.read_bytes(path)! == bytes
 	assert os.read_file(path + '.sig')! == ''
+	assert !s.lock_left()
+}
+
+fn test_missing_keyring_warns_frontends_once_across_repeated_signature_checks() ! {
+	s := fake_system('signature_initialization_warning')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	defer { signaturefixtures.cleanup(s.path('gpg')) or { went_on('remove the test keyring', err) } }
+	signer := signaturefixtures.create(s.path('signer'))!
+	defer { signaturefixtures.cleanup(signer.path) or { went_on('remove the signing keyring', err) } }
+	path := s.path('repo/app.pkg.tar')
+	bytes := archivefixtures.tar_bytes([archivefixtures.Entry{ name: '.PKGINFO', text: 'pkgname = app\npkgver = 1-1\n' }])
+	os.write_file_array(path, bytes)!
+	signer.sign(path, [signer.fingerprint], false)!
+	sig := os.read_bytes(path + '.sig')!
+	run := s.run('', fn [path] () ! {
+		mut ui := new_trans_ui()
+		handle := init_handle(ui)!
+		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { ui.stop() }
+		pkg := handle.pkg_load(path, 0, 0)!
+		defer { pkg.free_pkg() or { went_on('free the test package', err) } }
+		for attempt in 0 .. 2 {
+			result := pkg.check_pgp_signature() or { return error('could not inspect the unknown-key signature') }
+			defer { result.cleanup() or { went_on('clean up the signature result', err) } }
+			check(handle.errno() == if attempt == 0 { alpm.Errno.not_a_file } else { alpm.Errno.ok }, 'keyring warning retains the source error state')!
+			check(result.count == 1 && unsafe { result.results[0].status == .key_unknown }, 'missing key is reported without importing it')!
+		}
+	})!
+	assert run.err == '' && run.failed == 0 && run.stdout == '', run.err
+	messages := run.of('message')
+	assert messages.len == 1
+	assert messages[0]['text']!.str() == "Public keyring not found; have you run 'pacman-key --init'?"
+	assert messages[0]['warning']!.bool() && !(messages[0]['error'] or { json2.Any(false) }).bool()
+	assert run.of('question').len == 0
+	assert os.read_bytes(path)! == bytes
+	assert os.read_bytes(path + '.sig')! == sig
+	assert !s.lock_left()
+}
+
+fn test_modern_keybox_verifies_without_a_false_missing_keyring_warning() ! {
+	s := fake_system('signature_modern_keybox')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	ring := signaturefixtures.create(s.path('gpg'))!
+	defer { signaturefixtures.cleanup(ring.path) or { went_on('remove the test keyring', err) } }
+	assert os.exists(os.join_path(ring.path, 'pubring.kbx'))
+	assert !os.exists(os.join_path(ring.path, 'pubring.gpg'))
+	path := s.path('repo/app.pkg.tar')
+	bytes := archivefixtures.tar_bytes([archivefixtures.Entry{ name: '.PKGINFO', text: 'pkgname = app\npkgver = 1-1\n' }])
+	os.write_file_array(path, bytes)!
+	ring.sign(path, [ring.fingerprint], false)!
+	sig := os.read_bytes(path + '.sig')!
+	run := s.run('', fn [path] () ! {
+		mut ui := new_trans_ui()
+		handle := init_handle(ui)!
+		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { ui.stop() }
+		pkg := handle.pkg_load(path, 0, 0)!
+		defer { pkg.free_pkg() or { went_on('free the test package', err) } }
+		for _ in 0 .. 2 {
+			result := pkg.check_pgp_signature() or { return error('could not verify with the modern keybox') }
+			defer { result.cleanup() or { went_on('clean up the signature result', err) } }
+			check(handle.errno() == .ok && result.count == 1, 'modern keybox verification has no stale error')!
+			check(unsafe { result.results[0].status == .valid && result.results[0].key.data != nil }, 'modern keybox supplies the retained verification key')!
+		}
+	})!
+	assert run.err == '' && run.failed == 0 && run.stdout == '', run.err
+	assert run.of('message').len == 0
+	assert run.of('question').len == 0
+	assert os.read_bytes(path)! == bytes
+	assert os.read_bytes(path + '.sig')! == sig
 	assert !s.lock_left()
 }
 
