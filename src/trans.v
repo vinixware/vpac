@@ -17,8 +17,8 @@ const txn_locked = i64(1)
 const txn_unlocked = i64(2)
 
 // interrupt_handle is the handle a transaction runs on, published for the
-// signal handler (as its address) from before libalpm takes the db lock
-// until after it let go of it. the handler hands it to alpm_unlock, which
+// signal handler (as its address) from before alpm takes the db lock
+// until after it let go of it. the handler calls its async unlock, which
 // removes the lock only while this handle holds it (its lockfd), as pacman's
 // soft_interrupt_handler does: there is no moment where the lock is taken
 // and the handler does not know it, and a lock held by someone else — or by
@@ -214,8 +214,8 @@ fn trans_commit(handle &alpm.Handle) ! {
 }
 
 // on_interrupt is pacman's soft_interrupt_handler: a killed run removes the
-// db lock it holds, so it does not wedge the next run. alpm_unlock decides
-// whether it holds one, from libalpm's own state, and does only close and
+// db lock it holds, so it does not wedge the next run. unlock_async decides
+// whether it holds one, from the handle's own state, and does only close and
 // unlink — async-signal-safe, no allocation. the transaction is not
 // interrupted cleanly (no alpm_trans_interrupt here: the run ends at once),
 // but the lock is never left behind
@@ -223,7 +223,8 @@ fn on_interrupt(sig os.Signal) {
 	mut published := interrupt_handle
 	h := published.load()
 	if h != 0 {
-		C.alpm_unlock(unsafe { &alpm.Handle(voidptr(h)) })
+		handle := unsafe { &alpm.Handle(voidptr(h)) }
+		handle.unlock_async()
 	}
 	C._exit(128 + int(sig))
 }
