@@ -1,6 +1,6 @@
 ## introduction
 
-[vpac](https://vpac.vorelabs.dev/) is a *versatile* package manager based on [libalpm](https://man.archlinux.org/man/libalpm.3)
+[vpac](https://vpac.vorelabs.dev/) is a *versatile* package manager using the native V engine in [alpm.v](https://git.vorelabs.dev/diviocity/alpm.v), following pacman/libalpm behavior.
 
 ## features
 
@@ -28,14 +28,19 @@ vpac s -r linux-lts    # search the sync databases
 
 `install.vsh` also asks whether to keep vpac's database, cache, keys and hooks
 in pacman's directories, whether to add the distro's repo of 32-bit libraries
-(`multilib` on arch, `lib32` on artix), and whether to turn libalpm's download
+(`multilib` on arch, `lib32` on artix), and whether to turn alpm.v's download
 sandbox off.
 Answer no to the first only if you mean to keep vpac's state apart from
 pacman's: a separate database does not know the packages pacman installed.
 
 Building needs the V compiler, `v`. It also needs the `alpm` and `blip`
-modules, which V finds under its module directory, and libalpm's headers and
-library.
+modules, which V finds under its module directory. The native `alpm` backend
+uses libarchive, libcurl, GPGME/GnuPG, libseccomp on Linux and libc. Production
+builds no longer require libalpm headers or library. The alpm.v differential
+suite deliberately keeps libalpm as an independent test reference.
+
+The native backend switch is implemented; its complete public behavior and
+logging audit remains tracked in [alpm.v issue #1](https://git.vorelabs.dev/diviocity/alpm.v/issues/1).
 
 `v test src` and `v test vmakepkg` run the test suites.
 

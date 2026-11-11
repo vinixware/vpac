@@ -2,8 +2,8 @@
 
 for agents landing in this repository cold.
 
-vpac is a package manager written in V on top of libalpm, the library that
-backs pacman. it is a frontend of its own — its own listings, prompts,
+vpac is a package manager written in V on top of the native `alpm` engine
+in alpm.v, which follows pacman/libalpm behavior. it is a frontend of its own — its own listings, prompts,
 progress drawing, and a json event protocol for other frontends — with a
 config file of its own, and two package sources beyond the sync dbs: the
 pkgbuild repos and arbitrary git repos built with vpac itself.
@@ -26,7 +26,7 @@ src/trans.v  transaction begin/prepare/commit/cleanup and the interrupt
              freshness; src/db_check.v is verify's -D modes.
 src/ipc.v    --ui ipc: the event protocol (one json object per line) and
              the prompter a frontend answers questions with.
-src/ui.v     the shared progress display and callback wiring for libalpm;
+src/ui.v     the shared progress display and callback wiring for alpm.v;
              src/prompt.v the terminal's side of every question.
 (the rest of src/)
              one file per command. install is remote.v, and remove.v
@@ -49,11 +49,15 @@ src/testdb/  a module only the tests import: the one writer of libalpm
 
 ## the cross-references, and the rule about them
 
-the binary links libalpm through the V module `alpm` (a file that begins
-`module alpm`), evaluates its config and lip files through the module
+the binary uses the native V module `alpm` (a file that begins `module alpm`),
+evaluates its config and lip files through the module
 `blip.vlib.blip`, and reuses this repo's own `vmakepkg`. these dependencies
 live outside the repository: on a machine, V finds them under its module
 directory (typically ~/.vmodules), often as symlinks to checkouts beside vpac.
+the native backend uses libarchive, curl, GPGME/GnuPG, seccomp on Linux and libc;
+production builds have no libalpm header or link dependency. alpm.v keeps its C
+reference under tests/coracle; never substitute it for the production backend.
+the complete public parity/logging audit is still tracked in alpm.v issue #1.
 
 - if a build cannot resolve `alpm`, `blip` or `vmakepkg`, find where those
   checkouts are on this machine (ask, or look in V's module directory) —
@@ -88,7 +92,7 @@ directory (typically ~/.vmodules), often as symlinks to checkouts beside vpac.
   pacman or posix cross-reference, the data's shape — not what the line does.
   when you change behavior, move the comment with it.
 - error discipline: no panics behind doors a user walks through; every
-  libalpm call's error is handled; a housekeeping failure the run goes on
+  alpm call's error is handled; a housekeeping failure the run goes on
   from (a handle's release, a temp dir's removal) is not `or {}` but
   `or { went_on('release the alpm handle', err) }`, which --verbose says;
   ?T (may be none) and !T (may fail) are unwrapped with their own syntax
@@ -112,7 +116,7 @@ directory (typically ~/.vmodules), often as symlinks to checkouts beside vpac.
   the error inline or widen the return.
 - defer always runs, including through `or { return err }`: pair
   trans_begin with `defer { trans_cleanup(handle) }` at the moment of begin
-  and never also release by hand (alpm_release is not idempotent).
+  and never also release by hand (Handle.release is not idempotent).
 - assigning one array to another needs the checker's `.clone()`; a borrowed
   &T passed to a mut method is the local copy, never a write to the C side.
 - the repo's __global config values are the whole config surface:
@@ -139,7 +143,7 @@ directory (typically ~/.vmodules), often as symlinks to checkouts beside vpac.
   the build mode run as that invoking user, never as root. --lip-run is vpac
   internal: the entry generated PKGBUILDs call back through, not a mode.
 - read-only modes may open a lean alpm.initialize handle; anything that
-  writes goes through init_handle so libalpm's callbacks and the
+  writes goes through init_handle so alpm's callbacks and the
   configured siglevel, cachedirs, ignores and parallelism attach.
 
 ## the issue tracker
