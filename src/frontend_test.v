@@ -2,6 +2,7 @@ module main
 
 import alpm
 import alpm.tests.archivefixtures
+import alpm.tests.httpfixtures
 import alpm.tests.signaturefixtures
 import crypto.sha256
 import encoding.base64
@@ -2237,6 +2238,65 @@ fn test_declined_database_key_import_is_reported_without_importing_the_key() ! {
 	assert !verifier.gpg(['--with-colons', '--list-keys'])!.contains(signer.fingerprint)
 	assert os.read_bytes(path)! == bytes
 	assert os.read_bytes(path + '.sig')! == signature
+	assert !s.lock_left()
+}
+
+fn missing_import_key(_ voidptr, _ httpfixtures.Request) httpfixtures.Response {
+	return httpfixtures.Response{
+		body:    'info:1:0\n'
+		headers: {
+			'Content-Type': 'text/plain'
+		}
+	}
+}
+
+fn test_failed_remote_key_lookup_reaches_frontends_after_the_import_question() ! {
+	s := fake_system('database_remote_key_missing')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	signer := signaturefixtures.create(s.path('signer-keys'))!
+	defer { signaturefixtures.cleanup(signer.path) or { went_on('remove the signing keyring', err) } }
+	verifier := signaturefixtures.empty(s.path('verification-keys'))!
+	defer { signaturefixtures.cleanup(verifier.path) or { went_on('remove the verification keyring', err) } }
+	environment := httpfixtures.local_only()!
+	defer { environment.restore() or { went_on('restore the test proxy settings', err) } }
+	mut server := httpfixtures.start(missing_import_key, unsafe { nil })!
+	defer { server.close() or { went_on('close the test keyserver', err) } }
+	config := os.join_path(verifier.path, 'gpg.conf')
+	os.write_file(config, os.read_file(config)! + 'keyserver ${server.url.replace('http://', 'hkp://')}\n')!
+	os.write_file(os.join_path(verifier.path, 'dirmngr.conf'), 'no-use-tor\nconnect-timeout 2\nconnect-quick-timeout 2\n')!
+	path := s.path('db/sync/core.db')
+	bytes := archivefixtures.tar_bytes([archivefixtures.Entry{ name: 'app-1-1/desc', text: '%DESC%\napp\n\n' }])
+	os.write_file_array(path, bytes)!
+	signer.sign(path, [signer.fingerprint], false)!
+	sig := os.read_bytes(path + '.sig')!
+	home := verifier.path
+	run := s.run('{"id": 1, "answer": true}\n', fn [home] () ! {
+		mut ui := new_trans_ui()
+		handle := init_handle(ui)!
+		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { ui.stop() }
+		handle.option_set_gpgdir(home)!
+		db := handle.register_syncdb('core', 1024)!
+		if _ := db.get_valid() { return error('accepted a signature without its remote key') }
+		check(handle.errno() == .db_invalid_sig, 'missing remote key preserves the database signature error')!
+		target_error('database signature rejected: ' + handle.errno().strerror())
+	})!
+	assert run.err == '' && run.failed == 1 && run.stdout == '', run.err
+	assert run.of('question').len == 1
+	messages := run.of('message')
+	assert messages.len == 2
+	assert messages[0]['text']!.str() == 'core: key "${signer.fingerprint}" is unknown'
+	assert messages[1]['text']!.str() == 'key "${signer.fingerprint}" could not be looked up remotely'
+	assert messages.all(it['warning']!.bool() && it['error']!.bool())
+	ordered := run.events.filter(it['type']!.str() in ['message', 'question', 'error'])
+	assert ordered.map(it['type']!.str()) == ['message', 'question', 'message', 'error']
+	requests := server.snapshot()
+	assert requests.len == 2 && requests.all(it.path.contains('op=index'))
+	assert requests[0].path.contains(signer.fingerprint)
+	assert requests[1].path.contains(signer.fingerprint[signer.fingerprint.len - 8..])
+	assert !verifier.gpg(['--with-colons', '--list-keys'])!.contains(signer.fingerprint)
+	assert os.read_bytes(path)! == bytes
+	assert os.read_bytes(path + '.sig')! == sig
 	assert !s.lock_left()
 }
 
