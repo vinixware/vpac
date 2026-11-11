@@ -51,6 +51,10 @@ tries the next configured cache. An existing file at a cache path is preserved;
 it is not treated as a directory just because mkdir reports that it exists.
 Cache warnings are delivered through the terminal and IPC message channel.
 
+Local metadata warnings and errors use the same message channel. Package info
+keeps fields parsed before a metadata load fails; transactions still reject
+failed loads.
+
 `v test src` and `v test vmakepkg` run the test suites.
 
 ## docs

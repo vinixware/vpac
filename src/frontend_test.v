@@ -1840,6 +1840,55 @@ fn test_info_changelog_and_package_files() ! {
 	assert tty.stdout == 'changelog for logged:\nfirst release\n', tty.stdout
 }
 
+fn test_info_preserves_partial_metadata_and_delivers_its_warning() ! {
+	s := fake_system('info_partial_metadata')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	s.install_local(fake_pkg('app', '1.0-1', []))!
+	path := s.path('db/local/app-1.0-1/desc')
+	text := '%NAME%\napp\n\n%VERSION%\n1.0-1\n\n%DESC%\nkept\n\n%REASON%\n1\n\n%FUTURE%\nignored\n\n%XDATA%\na=b\ninvalid\n\n'
+	os.write_file(path, text)!
+	run := s.run('', fn () ! {
+		info(ConfigInfo{ fields: 'name,description,install_reason', query: ['local/app'] })!
+	})!
+	assert run.err == '' && run.failed == 0, run.err
+	infos := run.of('info')
+	assert infos.len == 1
+	mut values := map[string]string{}
+	for raw in infos[0]['fields']!.as_array() {
+		field := raw.as_map()
+		values[field['field']!.str()] = field['value']!.str()
+	}
+	assert values['name'] == 'app'
+	assert values['description'] == 'kept'
+	assert values['install_reason'] == reason_to_str(.depend)
+	messages := run.of('message').filter(it['text']!.str().contains("unknown key '%FUTURE%' in local database"))
+	assert messages.len == 1
+	assert messages[0]['warning']!.bool()
+	assert !(messages[0]['error'] or { json2.Any(false) }).bool()
+	assert os.read_file(path)! == text
+	assert !s.lock_left()
+}
+
+fn test_info_delivers_a_missing_metadata_file_error_without_writing_the_db() ! {
+	s := fake_system('info_missing_metadata')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	s.install_local(fake_pkg('app', '1.0-1', []))!
+	path := s.path('db/local/app-1.0-1/desc')
+	os.rm(path)!
+	run := s.run('', fn () ! {
+		info(ConfigInfo{ fields: 'name,description', query: ['local/app'] })!
+	})!
+	assert run.err == '' && run.failed == 0, run.err
+	assert run.of('info').len == 1
+	messages := run.of('message').filter(it['text']!.str().contains('could not open file ' + path + ':'))
+	assert messages.len == 1
+	assert messages[0]['warning']!.bool()
+	assert messages[0]['error']!.bool()
+	assert !os.exists(path)
+	assert os.is_dir(os.dir(path))
+	assert !s.lock_left()
+}
+
 fn test_info_scopes_and_satisfiers() ! {
 	s := fake_system('infoscope')!
 	defer { os.rmdir_all(s.tmp) or {} }
