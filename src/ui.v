@@ -6,12 +6,8 @@ import sync
 import time
 import x.progress
 
-#include "@VMODROOT/src/alpm_log.h"
-
-fn C.vpac_set_alpm_log(handle &alpm.Handle, ctx voidptr) int
-
 // ALPM_LOG_ERROR: the one level the log callback tells apart, the other one
-// it passes being a warning (alpm_log.h)
+// it passes being a warning
 const alpm_log_error = 1
 
 // ProgressCfg is how the live display draws, the config's (progress ...) and
@@ -819,12 +815,15 @@ fn provider_rows(providers []&alpm.Package) []Row {
 	return rows
 }
 
-// alpm_log_line is libalpm's log callback, its V half: alpm_log.h formats
-// each error and warning libalpm says, and it is said to the user as
+fn cb_log_line(ctx voidptr, level alpm.LogLevel, text &u8) {
+	if !level.has(.error) && !level.has(.warning) { return }
+	alpm_log_line(ctx, int(level), unsafe { &char(text) })
+}
+
+// alpm formats each error and warning, and it is said to the user as
 // pacman's cb_log says it. vpac's own dependency walks (ui.walking) look
 // things up the transaction's prepare looks up again; what they would say
 // is said then, once
-@[export: 'vpac_log_line']
 fn alpm_log_line(ctx voidptr, level int, text &char) {
 	if ctx == unsafe { nil } || text == unsafe { nil } {
 		return
@@ -897,9 +896,7 @@ fn init_handle(ui &TransUI) !&alpm.Handle {
 	handle.option_set_progresscb(cb_progress, voidptr(ui))!
 	handle.option_set_questioncb(cb_question, voidptr(ui))!
 	// libalpm's errors and warnings, which it says through this alone
-	if C.vpac_set_alpm_log(handle, voidptr(ui)) != 0 {
-		return error('could not set the log callback: ${handle.error().msg()}')
-	}
+	handle.option_set_logcb_line(cb_log_line, voidptr(ui))!
 	// the freshly calloc'd handle verifies nothing: pacman defaults to
 	// checking signature levels, so the configured level is made the
 	// handle's default for every db registered later, and for local and
