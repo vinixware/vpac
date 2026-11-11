@@ -2035,6 +2035,56 @@ fn test_modern_keybox_verifies_without_a_false_missing_keyring_warning() ! {
 	assert !s.lock_left()
 }
 
+fn test_issuer_extraction_errors_reach_frontends_and_preserve_the_previous_errno() ! {
+	s := fake_system('signature_issuer_errors')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	for prior in [false, true] {
+		for unsupported in [false, true] {
+			data := if unsupported {
+				[u8(0xc2), 10, 3, 0, 1, 8, 0, 0, 0, 0, 0, 0]
+			} else {
+				[u8(0)]
+			}
+			identifier := if prior { 'fixture.pkg.tar\x00ignored' } else { 'fixture.pkg.tar' }
+			run := s.run('', fn [prior, data, identifier] () ! {
+				mut ui := new_trans_ui()
+				handle := init_handle(ui)!
+				defer { handle.release() or { went_on('release the alpm handle', err) } }
+				defer { ui.stop() }
+				if prior {
+					if _ := handle.register_syncdb('', 0) {
+						return error('accepted an empty repository name')
+					}
+				}
+				previous := handle.errno()
+				if keys := handle.extract_keyid(identifier, data.data, uint(data.len)) {
+					keys.free_inner(C.free)
+					keys.free()
+					return error('accepted malformed issuer data')
+				} else {
+					check(err.code() == int(previous), 'issuer parser failure retains the previous error code')!
+				}
+				check(handle.errno() == previous, 'issuer parser failure leaves the handle error state unchanged')!
+				target_error('could not extract signature issuers')
+			})!
+			assert run.err == '' && run.failed == 1 && run.stdout == '', run.err
+			messages := run.of('message')
+			assert messages.len == 1
+			detail := if unsupported {
+				'unsupported signature format'
+			} else {
+				'signature format error'
+			}
+			assert messages[0]['text']!.str() == 'fixture.pkg.tar: ${detail}'
+			assert messages[0]['warning']!.bool() && messages[0]['error']!.bool()
+			ordered := run.events.filter(it['type']!.str() in ['message', 'error'])
+			assert ordered.len == 2 && ordered[0]['type']!.str() == 'message' && ordered[1]['type']!.str() == 'error'
+			assert target_errors(run) == ['could not extract signature issuers']
+			assert !s.lock_left()
+		}
+	}
+}
+
 fn test_embedded_signature_verifies_the_recorded_file_without_a_package_cache() ! {
 	s := fake_system('embedded_signature_no_cache')!
 	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
