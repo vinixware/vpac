@@ -71,6 +71,10 @@ Repository metadata warnings and errors reach frontends in source order. A bad
 entry reports its own parse failure, and a failed load exposes no partial cache.
 Newline-terminated final values and lists remain readable.
 
+Package-file info reports metadata warnings and retains the distinction between
+invalid package metadata and an archive read failure. A malformed mtree falls
+back to scanning the package's file list without rejecting a readable archive.
+
 `v test src` and `v test vmakepkg` run the test suites.
 
 ## docs

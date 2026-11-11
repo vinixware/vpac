@@ -1841,6 +1841,87 @@ fn test_info_changelog_and_package_files() ! {
 	assert tty.stdout == 'changelog for logged:\nfirst release\n', tty.stdout
 }
 
+fn test_package_info_delivers_metadata_warnings_without_losing_the_package() ! {
+	s := fake_system('package_metadata_warning')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	path := s.path('repo/app.pkg.tar')
+	bytes := archivefixtures.tar_bytes([
+		archivefixtures.Entry{ name: '.PKGINFO', text: 'pkgname = app\npkgver = 1-1\nfuture = value\npkgdesc = a description\n' },
+		archivefixtures.Entry{ name: 'usr/app', text: 'payload' },
+	])
+	os.write_file_array(path, bytes)!
+	run := s.run('', fn [path] () ! {
+		info(ConfigInfo{ file: true, fields: 'name,version,description', query: [path] })!
+	})!
+	assert run.err == '' && run.failed == 0, run.err
+	assert run.of('info').len == 1
+	messages := run.of('message').filter(it['text']!.str() == "app: unknown key 'future' in package description")
+	assert messages.len == 1
+	assert messages[0]['warning']!.bool()
+	assert !(messages[0]['error'] or { json2.Any(false) }).bool()
+	assert os.read_bytes(path)! == bytes
+	assert !s.lock_left()
+}
+
+fn test_package_info_preserves_metadata_and_archive_read_failure_kinds() ! {
+	s := fake_system('package_read_errors')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	missing := s.path('repo/no-metadata.pkg.tar')
+	truncated := s.path('repo/truncated.pkg.tar')
+	valid := s.path('repo/valid.pkg.tar')
+	without_info := archivefixtures.tar_bytes([archivefixtures.Entry{ name: 'usr/file', text: 'payload' }])
+	good := archivefixtures.tar_bytes([
+		archivefixtures.Entry{ name: '.PKGINFO', text: 'pkgname = app\npkgver = 1-1\n' },
+		archivefixtures.Entry{ name: 'usr/file', text: 'payload' },
+	])
+	os.write_file_array(missing, without_info)!
+	os.write_file_array(truncated, good[..1124])!
+	os.write_file_array(valid, good)!
+	run := s.run('', fn [missing, truncated, valid] () ! {
+		info(ConfigInfo{ file: true, fields: 'name,version', query: [missing, truncated, valid] })!
+	})!
+	assert run.err == '' && run.failed == 2, run.err
+	assert run.of('info').len == 1
+	errors := target_errors(run)
+	assert errors.len == 2
+	assert errors[0].contains(alpm.Errno.pkg_invalid.strerror())
+	assert errors[1].contains(alpm.Errno.libarchive.strerror())
+	messages := run.of('message').filter(it['text']!.str().starts_with('missing package metadata in ') || it['text']!.str().starts_with('error while reading package '))
+	assert messages.len == 2
+	assert messages[0]['text']!.str() == 'missing package metadata in ${missing}'
+	assert messages[1]['text']!.str().starts_with('error while reading package ${truncated}:')
+	assert messages.all(it['warning']!.bool() && it['error']!.bool())
+	assert os.read_bytes(missing)! == without_info
+	assert os.read_bytes(truncated)! == good[..1124]
+	assert os.read_bytes(valid)! == good
+	assert !s.lock_left()
+}
+
+fn test_bad_package_mtree_falls_back_without_rejecting_the_archive() ! {
+	s := fake_system('package_mtree_fallback')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	path := s.path('repo/app.pkg.tar')
+	bytes := archivefixtures.tar_bytes([
+		archivefixtures.Entry{ name: '.PKGINFO', text: 'pkgname = app\npkgver = 1-1\n' },
+		archivefixtures.Entry{ name: '.MTREE', text: 'invalid mtree' },
+		archivefixtures.Entry{ name: 'usr/file', text: 'payload' },
+	])
+	os.write_file_array(path, bytes)!
+	run := s.run('', fn [path] () ! {
+		mut ui := new_trans_ui()
+		handle := init_handle(ui)!
+		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { ui.stop() }
+		pkg := handle.pkg_load(path, 1, 0)!
+		defer { pkg.free_pkg() or { went_on('free the test package', err) } }
+		check(handle.errno() == .libarchive, 'mtree fallback preserves the source error state')!
+		check(pkg.get_files().names() == ['usr/file'], 'archive scan recovers the payload list')!
+	})!
+	assert run.err == '' && run.failed == 0, run.err
+	assert os.read_bytes(path)! == bytes
+	assert !s.lock_left()
+}
+
 fn test_info_preserves_partial_metadata_and_delivers_its_warning() ! {
 	s := fake_system('info_partial_metadata')!
 	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
