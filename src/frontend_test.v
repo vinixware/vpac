@@ -15,6 +15,36 @@ import time
 
 fn C.stat(&char, &C.stat) i32
 
+#include <dlfcn.h>
+#flag linux -ldl
+#flag linux -Wl,--export-dynamic-symbol=gpgme_new
+
+fn C.dlsym(voidptr, &char) voidptr
+
+type FrontendSignatureContext = fn (&&C.gpgme_context) u32
+
+struct FrontendSignatureFault {
+mut:
+	remaining int
+	failures  int
+}
+
+const frontend_signature_fault = &FrontendSignatureFault{}
+
+@[export: 'gpgme_new']
+fn frontend_signature_new(context &&C.gpgme_context) u32 {
+	mut state := unsafe { frontend_signature_fault }
+	if state != unsafe { nil } && state.remaining > 0 {
+		state.remaining--
+		state.failures++
+		return u32(C.GPG_ERR_ENOMEM)
+	}
+	symbol := C.dlsym(unsafe { voidptr(C.RTLD_NEXT) }, c'gpgme_new')
+	if symbol == unsafe { nil } { return u32(C.GPG_ERR_GENERAL) }
+	real_new := unsafe { FrontendSignatureContext(symbol) }
+	return real_new(context)
+}
+
 fn test_prepare_conflict_keeps_its_error_kind_after_copying_names() ! {
 	s := fake_system('prepare_conflict_kind')!
 	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
@@ -1964,6 +1994,105 @@ fn test_raw_signature_failure_reaches_the_frontend_before_its_target_error() ! {
 	assert os.read_bytes(path)! == bytes
 	assert os.read_file(path + '.sig')! == ''
 	assert !s.lock_left()
+}
+
+fn test_signature_context_allocation_error_reaches_frontends_and_allows_a_retry() ! {
+	s := fake_system('signature_context_allocation')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	ring := signaturefixtures.create(s.path('gpg'))!
+	defer { signaturefixtures.cleanup(ring.path) or { went_on('remove the test keyring', err) } }
+	path := s.path('repo/app.pkg.tar')
+	bytes := archivefixtures.tar_bytes([archivefixtures.Entry{ name: '.PKGINFO', text: 'pkgname = app\npkgver = 1-1\n' }])
+	os.write_file_array(path, bytes)!
+	ring.sign(path, [ring.fingerprint], false)!
+	sig := os.read_bytes(path + '.sig')!
+	run := s.run('', fn [path] () ! {
+		mut ui := new_trans_ui()
+		handle := init_handle(ui)!
+		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { ui.stop() }
+		pkg := handle.pkg_load(path, 0, 0)!
+		defer { pkg.free_pkg() or { went_on('free the test package', err) } }
+		mut state := unsafe { frontend_signature_fault }
+		saved_remaining, saved_failures := state.remaining, state.failures
+		state.remaining = 1
+		state.failures = 0
+		defer {
+			state.remaining = saved_remaining
+			state.failures = saved_failures
+		}
+		if result := pkg.check_pgp_signature() {
+			result.cleanup()!
+			return error('accepted the failed context allocation')
+		}
+		check(state.failures == 1 && handle.errno() == .gpgme, 'the context allocation failure retains the GPGME error')!
+		target_error('signature check failed: ' + handle.errno().strerror())
+		result := pkg.check_pgp_signature() or { return error('signature verification did not recover') }
+		defer { result.cleanup() or { went_on('clean up the signature result', err) } }
+		check(handle.errno() == .ok && result.count == 1, 'retry verifies the signature')!
+		check(unsafe { result.results[0].status == .valid && result.results[0].key.data != nil }, 'retry retains the real verification key')!
+	})!
+	assert run.err == '' && run.failed == 1 && run.stdout == '', run.err
+	messages := run.of('message')
+	assert messages.len == 1 && messages[0]['text']!.str().starts_with('GPGME error: ')
+	assert messages[0]['text']!.str().contains('allocate memory')
+	assert messages[0]['warning']!.bool() && messages[0]['error']!.bool()
+	ordered := run.events.filter(it['type']!.str() in ['message', 'error'])
+	assert ordered.map(it['type']!.str()) == ['message', 'error']
+	assert target_errors(run) == ['signature check failed: ' + alpm.Errno.gpgme.strerror()]
+	assert os.read_bytes(path)! == bytes
+	assert os.read_bytes(path + '.sig')! == sig
+	assert !s.lock_left()
+}
+
+fn test_package_load_still_verifies_after_a_failed_preliminary_key_lookup() ! {
+	s := fake_system('signature_preliminary_lookup')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	ring := signaturefixtures.create(s.path('gpg'))!
+	defer { signaturefixtures.cleanup(ring.path) or { went_on('remove the test keyring', err) } }
+	path := s.path('repo/app.pkg.tar')
+	bytes := archivefixtures.tar_bytes([archivefixtures.Entry{ name: '.PKGINFO', text: 'pkgname = app\npkgver = 1-1\n' }])
+	os.write_file_array(path, bytes)!
+	ring.sign(path, [ring.fingerprint], false)!
+	sig := os.read_bytes(path + '.sig')!
+	for tampered in [false, true] {
+		mut content := bytes.clone()
+		if tampered { content[512 + 'pkgname = '.len] = 'b'[0] }
+		os.write_file_array(path, content)!
+		run := s.run('', fn [path, tampered] () ! {
+			mut ui := new_trans_ui()
+			handle := init_handle(ui)!
+			defer { handle.release() or { went_on('release the alpm handle', err) } }
+			defer { ui.stop() }
+			mut state := unsafe { frontend_signature_fault }
+			saved_remaining, saved_failures := state.remaining, state.failures
+			state.remaining = 1
+			state.failures = 0
+			defer {
+				state.remaining = saved_remaining
+				state.failures = saved_failures
+			}
+			if pkg := handle.pkg_load(path, 1, 9) {
+				defer { pkg.free_pkg() or { went_on('free the test package', err) } }
+				check(!tampered && handle.errno() == .ok, 'valid package survives the advisory lookup failure')!
+				check(pkg.get_name() == 'app' && pkg.get_validation() == .signature, 'package loading performed signature verification')!
+			} else {
+				check(tampered && handle.errno() == .pkg_invalid_sig, 'final verification rejects the tampered package')!
+				target_error('package signature rejected: ' + handle.errno().strerror())
+			}
+			check(state.failures == 1, 'the preliminary key lookup allocation failed exactly once')!
+		})!
+		assert run.err == '' && run.stdout == '', run.err
+		assert run.failed == if tampered { 1 } else { 0 }
+		assert run.of('message').all(!it['text']!.str().contains('allocate memory'))
+		assert run.of('question').len == 0
+		if !tampered {
+			assert run.of('message').len == 0 && run.of('error').len == 0
+		}
+		assert os.read_bytes(path)! == content
+		assert os.read_bytes(path + '.sig')! == sig
+		assert !s.lock_left()
+	}
 }
 
 fn test_missing_keyring_warns_frontends_once_across_repeated_signature_checks() ! {
