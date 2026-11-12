@@ -57,7 +57,6 @@ directory (typically ~/.vmodules), often as symlinks to checkouts beside vpac.
 the native backend uses libarchive, curl, GPGME/GnuPG, seccomp on Linux and libc;
 production builds have no libalpm header or link dependency. alpm.v keeps its C
 reference under tests/coracle; never substitute it for the production backend.
-the complete public parity/logging audit is still tracked in alpm.v issue #1.
 
 - if a build cannot resolve `alpm`, `blip` or `vmakepkg`, find where those
   checkouts are on this machine (ask, or look in V's module directory) —
