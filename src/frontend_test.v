@@ -1737,6 +1737,37 @@ fn test_install_asks_which_members_of_a_group() ! {
 	assert done.of('message').any(it['text'] or { json2.Any('') }.str().contains('every member'))
 }
 
+fn test_needed_group_queries_deliver_skip_warnings() ! {
+	s := fake_system('needed_group')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	s.install_local(tool('aa'))!
+	s.publish([tool('aa'), tool('bb')])!
+	run := s.run('', fn () ! {
+		mut ui := new_trans_ui()
+		defer { ui.stop() }
+		mut handle := init_handle(ui)!
+		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		init_repos(mut handle)!
+		handle.trans_init(.needed | .nolock)!
+		defer { handle.trans_release() or { went_on('release the test transaction', err) } }
+		dbs := handle.get_syncdbs()!
+		mut members := dbs.find_group_pkgs('tools')
+		defer { members.free() }
+		check(members.pkgs().map(it.get_name()) == ['bb'], 'needed group queries skip installed members')!
+	})!
+	assert run.err == '' && run.failed == 0 && run.stdout == '', run.err
+	messages := run.of('message')
+	assert messages.len == 1, messages.str()
+	assert messages[0]['text']!.str() == 'aa-1.0-1 is up to date -- skipping'
+	assert messages[0]['warning']!.bool()
+	assert !(messages[0]['error'] or { json2.Any(false) }).bool()
+	assert run.of('question').len == 0
+	assert s.installed()! == {
+		'aa': '1.0-1'
+	}
+	assert !s.lock_left()
+}
+
 fn test_group_selection_on_a_terminal() ! {
 	s := fake_system('groupselecttty')!
 	defer { os.rmdir_all(s.tmp) or {} }
