@@ -1876,6 +1876,42 @@ fn test_info_changelog_and_package_files() ! {
 	assert tty.stdout == 'changelog for logged:\nfirst release\n', tty.stdout
 }
 
+fn test_info_directory_changelog_is_an_empty_stream() ! {
+	$if !linux {
+		return
+	}
+	s := fake_system('changelog_directory')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	s.install_local(fake_pkg('logged', '1.0-1', []))!
+	// fopen accepts a directory; fread reaches its error with no bytes.
+	os.mkdir(s.path('db/local/logged-1.0-1/changelog'))!
+	run := s.run('', fn () ! {
+		info(ConfigInfo{ changelog: true, query: ['logged'] })!
+	})!
+	assert run.err == '' && run.failed == 0, run.err
+	logs := run.of('changelog')
+	assert logs.len == 1, run.events.str()
+	assert logs[0]['package']!.str() == 'logged'
+	assert logs[0]['text']!.str() == ''
+	assert !run.of('message').any(it['text']!.str().contains('no changelog available'))
+}
+
+fn test_verify_without_mtree_sends_no_library_error() ! {
+	s := fake_system('missing_mtree')!
+	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
+	s.install_local(fake_pkg('old', '1.0-1', []))!
+	run := s.run('', fn () ! {
+		verify(ConfigVerify{ checksums_level: 2 })!
+	})!
+	assert run.err == '' && run.failed == 0, run.err
+	assert !run.of('message').any(it['error'] or { json2.Any(false) }.bool()), run.events.str()
+	reports := run.of('verify')
+	assert reports.len == 1
+	lines := reports[0]['lines']!.as_array().map(it.as_map()['text']!.str())
+	assert lines == ['old: no mtree file'], lines.str()
+	assert reports[0]['bad']!.int() == 0
+}
+
 fn test_package_info_delivers_metadata_warnings_without_losing_the_package() ! {
 	s := fake_system('package_metadata_warning')!
 	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
