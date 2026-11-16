@@ -16,6 +16,8 @@ vpac not only posses full pacman parity, but also extends on top of it:
 
 ## installation
 
+> WARNING: broken as of now due to blip introducting breaking changes. vpac is currently being migrated over to a more fit lisp dialect.
+
 #### prerequisites
 
 [V](https://vlang.io/) (latest git),
