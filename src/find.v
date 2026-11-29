@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 
 #include <regex.h>
 
@@ -66,7 +66,7 @@ fn find(config ConfigFind) ! {
 
 	mut ui := new_trans_ui(noconfirm: config.noconfirm)
 	mut handle := find_handle(mut ui, config.refresh)!
-	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	defer { handle.release() or { went_on('release the nspkg handle', err) } }
 	defer { ui.stop() }
 
 	dbs := init_repos(mut handle)!
@@ -103,16 +103,22 @@ fn find(config ConfigFind) ! {
 // find_handle opens the handle the file dbs are read through, with their
 // .files extension. a refresh downloads, as root: it takes the full handle,
 // so the download runs as the sandbox user with the configured keyring,
-// timeout and progress, as pacman -Fy's does. reading needs none of that,
-// and keeps the lean handle of the read-only modes
-fn find_handle(mut ui TransUI, refresh bool) !&alpm.Handle {
+// timeout and progress, as pacman -Fy's does. a cached file database
+// still needs the configured keyring to verify its signature
+fn find_handle(mut ui TransUI, refresh bool) !&nspkg.Handle {
 	handle := if refresh {
 		init_handle(ui)!
 	} else {
-		alpm.initialize(root_path, db_path) or { return err }
+		nspkg.initialize(root_path, db_path) or { return err }
+	}
+	if !refresh && cfg_gpgdir != '' {
+		handle.option_set_gpgdir(cfg_gpgdir) or {
+			handle.release() or { went_on('release the nspkg handle', err) }
+			return err
+		}
 	}
 	handle.option_set_dbext('.files') or {
-		handle.release() or { went_on('release the alpm handle', err) }
+		handle.release() or { went_on('release the nspkg handle', err) }
 		return err
 	}
 	return handle
@@ -120,14 +126,14 @@ fn find_handle(mut ui TransUI, refresh bool) !&alpm.Handle {
 
 // FileCache is one file db loaded: the db, for its name, and its package cache
 struct FileCache {
-	db    &alpm.DB
-	cache &alpm.List
+	db    &nspkg.DB
+	cache &nspkg.List
 }
 
 // find_caches loads the file db package caches the named repos ask for, with
 // a name in the error, because a missing .files file is the one thing a first
 // run trips over. an empty filter loads them all
-fn find_caches(dbs []&alpm.DB, filter []string) ![]FileCache {
+fn find_caches(dbs []&nspkg.DB, filter []string) ![]FileCache {
 	mut out := []FileCache{}
 	for db in dbs {
 		if filter.len > 0 && db.get_name() !in filter {
@@ -189,13 +195,13 @@ fn owner_index(caches []FileCache) OwnerIndex {
 struct OwnerIndex {
 mut:
 	refs map[string][]OwnerRef
-	pkgs []&alpm.Package
+	pkgs []&nspkg.Package
 }
 
 // owner_matches answers whether a file db entry provides the path. directories
 // in a filelist carry a trailing slash, so the query, given without its own,
 // is tried both ways
-fn owner_matches(pkg &alpm.Package, rel string) bool {
+fn owner_matches(pkg &nspkg.Package, rel string) bool {
 	return pkg.get_files().contains(rel) != none
 		|| pkg.get_files().contains(rel + '/') != none
 }
@@ -209,20 +215,20 @@ struct OwnerHit {
 	listed bool
 mut:
 	repos []string
-	pkgs  []&alpm.Package
+	pkgs  []&nspkg.Package
 	files [][]string
 }
 
 // machine_line is pacman's --machinereadable line: repo, package, version
 // and path, parted by NUL bytes
-fn machine_line(repo string, pkg &alpm.Package, file string) string {
+fn machine_line(repo string, pkg &nspkg.Package, file string) string {
 	return [repo, pkg.get_name(), pkg.get_version(), file].join('\0')
 }
 
 // find_owner answers which repo package provides a path, pacman's -Fo. the
 // paths are relative to root, with or without the leading slash, and every
 // path given is searched
-fn find_owner(mut ui TransUI, dbs []&alpm.DB, filter []string, config ConfigFind) ! {
+fn find_owner(mut ui TransUI, dbs []&nspkg.DB, filter []string, config ConfigFind) ! {
 	// -x: every expression compiles before anything is searched, and a bad
 	// one stops the run once all of them are named, as in pacman
 	mut patterns := []FilePattern{}
@@ -301,7 +307,7 @@ fn find_owner(mut ui TransUI, dbs []&alpm.DB, filter []string, config ConfigFind
 			continue
 		}
 		if config.query.len > 1 {
-			// alpm's own lookup matches the file and every directory on
+			// nspkg's own lookup matches the file and every directory on
 			// the way to it, which is what pacman's -Fo does; the index
 			// answers in the same order the walk would
 			for ref in index.refs[rel] {
@@ -312,7 +318,7 @@ fn find_owner(mut ui TransUI, dbs []&alpm.DB, filter []string, config ConfigFind
 		} else {
 			for fc in caches {
 				for pkg in fc.cache.pkgs() {
-					// alpm's own lookup matches the file and every directory
+					// nspkg's own lookup matches the file and every directory
 					// on the way to it, which is what pacman's -Fo does
 					if owner_matches(pkg, rel) {
 						hit.repos << fc.db.get_name()
@@ -392,7 +398,7 @@ fn find_owner(mut ui TransUI, dbs []&alpm.DB, filter []string, config ConfigFind
 }
 
 // find_list lists the files of a sync package from the file dbs, pacman's -Fl
-fn find_list(mut ui TransUI, dbs []&alpm.DB, filter []string, config ConfigFind) ! {
+fn find_list(mut ui TransUI, dbs []&nspkg.DB, filter []string, config ConfigFind) ! {
 	mut s := ui.spinner(text: 'searching file databases')
 	// quiet pipes its results: no spinner to glue a finished line onto them
 	plain := config.quiet || config.machinereadable
@@ -418,15 +424,15 @@ fn find_list(mut ui TransUI, dbs []&alpm.DB, filter []string, config ConfigFind)
 			continue
 		}
 		// the package the caches hold, or the miss it is: pkg keeps the nil
-		// answer as none instead of a sentinel &alpm.Package
-		mut pkg := ?&alpm.Package(none)
+		// answer as none instead of a sentinel &nspkg.Package
+		mut pkg := ?&nspkg.Package(none)
 		mut repo := ''
 		for fc in caches {
 			if want_repo != '' && fc.db.get_name() != want_repo {
 				continue
 			}
 			if p := fc.cache.pkg_find(name) {
-				pkg = ?&alpm.Package(p)
+				pkg = ?&nspkg.Package(p)
 				repo = fc.db.get_name()
 				break
 			}

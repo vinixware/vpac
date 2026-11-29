@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 import crypto.sha256
 import os
 
@@ -47,7 +47,7 @@ struct MtreeEntry {
 // which reports a partial mtree as a complete one. the second value is
 // whether the package carries an mtree file at all (packages built before
 // mtrees existed do not; that is not an error)
-fn mtree_entries(pkg &alpm.Package) !([]MtreeEntry, bool) {
+fn mtree_entries(pkg &nspkg.Package) !([]MtreeEntry, bool) {
 	archive := pkg.mtree_open()
 	if archive == unsafe { nil } {
 		// libalpm answers nil both for no mtree file and for one libarchive
@@ -210,7 +210,7 @@ fn check_file_full(path string, e MtreeEntry, backup bool) []VerifyLine {
 // the report is held and handed back with the number of altered files: the
 // caller prints it after its spinner stops, since an inline println would
 // draw under the running frame
-fn verify_pkg_full(handle &alpm.Handle, pkg &alpm.Package) (int, []VerifyLine) {
+fn verify_pkg_full(handle &nspkg.Handle, pkg &nspkg.Package) (int, []VerifyLine) {
 	name := pkg.get_name()
 	mut lines := []VerifyLine{}
 	// a broken mtree is that package's verdict; the check goes on

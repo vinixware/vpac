@@ -1,4 +1,4 @@
-import alpm
+import nspkg
 
 fn upgrade(config ConfigUpgrade) ! {
 	// a build installs what it makes: download-only has nothing a pkgbuild
@@ -23,7 +23,7 @@ fn upgrade(config ConfigUpgrade) ! {
 		cfg_disable_timeout = true
 	}
 	mut handle := init_handle(ui)!
-	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	defer { handle.release() or { went_on('release the nspkg handle', err) } }
 	defer { ui.stop() }
 	defer { trans_cleanup(handle) }
 	trans_options(config).apply(handle)!
@@ -141,13 +141,13 @@ fn upgrade(config ConfigUpgrade) ! {
 // foreign_pkgs lists the locally installed packages the sync dbs do not
 // carry, the held and ignored ones left out: the sync upgrade just did its
 // part around them, and the pkgbuild repos are what could have the rest
-fn foreign_pkgs(handle &alpm.Handle) ![]&alpm.Package {
+fn foreign_pkgs(handle &nspkg.Handle) ![]&nspkg.Package {
 	sync := handle.get_syncdbs()!
 	dbs := sync.dbs()
 	localdb := handle.get_localdb() or {
 		return error('could not open the local database: ${err.msg()}')
 	}
-	mut out := []&alpm.Package{}
+	mut out := []&nspkg.Package{}
 	cache := pkgcache_of(handle, localdb)!
 	for pkg in cache.pkgs() {
 		if find_repo_pkg(dbs, pkg.get_name()) == none && handle.pkg_should_ignore(pkg) == 0 {
@@ -169,11 +169,11 @@ struct PkgbuildUpgrade {
 // foreign_upgrades keeps the foreign packages a record would upgrade: the
 // record's version must come after the installed one — never a downgrade.
 // it answers the records, each with the version it would upgrade from
-fn foreign_upgrades(foreign []&alpm.Package, found map[string]PackagePkgbuild) []PkgbuildUpgrade {
+fn foreign_upgrades(foreign []&nspkg.Package, found map[string]PackagePkgbuild) []PkgbuildUpgrade {
 	mut out := []PkgbuildUpgrade{}
 	for pkg in foreign {
 		rec := found[pkg.get_name()] or { continue }
-		if alpm.pkg_vercmp(pkg.get_version(), rec.version) >= 0 {
+		if nspkg.pkg_vercmp(pkg.get_version(), rec.version) >= 0 {
 			continue
 		}
 		out << PkgbuildUpgrade{
@@ -188,7 +188,7 @@ fn foreign_upgrades(foreign []&alpm.Package, found map[string]PackagePkgbuild) [
 // names, batched per repo in the config's order — the first repo that holds
 // a name is the one it would build from, as pkgbuild_lookup tries them one
 // name at a time — and keeps the records that would upgrade
-fn pkgbuild_upgrade_candidates(mut ui TransUI, repos []CfgRepo, foreign []&alpm.Package) ![]PkgbuildUpgrade {
+fn pkgbuild_upgrade_candidates(mut ui TransUI, repos []CfgRepo, foreign []&nspkg.Package) ![]PkgbuildUpgrade {
 	mut left := foreign.map(it.get_name())
 	mut found := map[string]PackagePkgbuild{}
 	mut repo_of := map[string]string{}
@@ -246,7 +246,7 @@ fn upgrade_pkgbuild_config(config ConfigUpgrade) ConfigInstall {
 // build — and builds and installs the accepted ones. a declined package
 // stops the pass, as a declined build stops an install. it answers the names
 // that were upgraded
-fn upgrade_pkgbuilds(mut ui TransUI, mut handle &alpm.Handle, config ConfigUpgrade) ![]string {
+fn upgrade_pkgbuilds(mut ui TransUI, mut handle &nspkg.Handle, config ConfigUpgrade) ![]string {
 	repos := pkgbuild_repos()
 	if repos.len == 0 {
 		warn('no pkgbuild repo in the config: the pkgbuild pass has nothing to query')
@@ -266,11 +266,11 @@ fn upgrade_pkgbuilds(mut ui TransUI, mut handle &alpm.Handle, config ConfigUpgra
 		// is a stop, the way a declined build stops an install
 		view, installed := local_now()!
 		built := if local := installed.pkg_find(u.info.name) {
-			alpm.pkg_vercmp(local.get_version(), u.info.version) >= 0
+			nspkg.pkg_vercmp(local.get_version(), u.info.version) >= 0
 		} else {
 			false
 		}
-		view.release() or { went_on('release the alpm handle', err) }
+		view.release() or { went_on('release the nspkg handle', err) }
 		if !built {
 			advise('${u.info.name} was declined, the pass stops')
 			return upgraded

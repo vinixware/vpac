@@ -2,6 +2,19 @@ module main
 
 import os
 
+fn test_build_recipe_precedence() ! {
+	dir := os.join_path(os.vtmp_dir(), 'vpac_recipe_choice_${os.getpid()}')
+	os.mkdir_all(dir)!
+	defer { os.rmdir_all(dir) or { went_on('remove the test recipes', err) } }
+	if _ := build_recipe_name(dir) {
+		assert false, 'an empty directory has no recipe'
+	}
+	for name in ['PKGBUILD', 'PKGBUILD.vsh', 'PKGBUILD.scm', 'PKGBUILD.vile'] {
+		os.write_file(os.join_path(dir, name), '')!
+		assert build_recipe_name(dir)! == name
+	}
+}
+
 fn test_repo_name() {
 	// the last part of the path or url, without a .git suffix. trim_right
 	// would have cut a set of characters: digit came out as d, gist as gis
@@ -87,64 +100,6 @@ fn test_repo_work_dir_directories() ! {
 	assert rel == a
 	assert dot == a
 	assert dot_name == 'mything'
-}
-
-fn test_install_name_of() ! {
-	for text, want in {
-		'pkgname=x\ninstall=x.install\n':                 'x.install'
-		'install = "x.install"':                          'x.install'
-		"install='x.install'":                            'x.install'
-		// bash reads these; this reader takes them as written
-		'install="\${pkgname}.install"':                  '\${pkgname}.install'
-		'install=x.install # the hooks':                  'x.install # the hooks'
-		// none named, or a command in a function body, which is no assignment
-		'pkgname=x\n':                                    ''
-		'package() {\n  install -Dm755 x "$pkgdir/x"\n}': ''
-		'installdir=/opt':                                ''
-		// the last assignment is the one bash keeps
-		'install=a.install\ninstall=b.install':           'b.install'
-	} {
-		assert install_name_of(text)! == want, text
-	}
-	for escape in ['install=/etc/x.install', 'install=../x.install', 'install=a/../../x.install',
-		'install=..'] {
-		install_name_of(escape) or {
-			assert err.msg().contains('is not a plain name beside the PKGBUILD'), err.msg()
-			continue
-		}
-		assert false, '${escape} was taken'
-	}
-}
-
-fn test_review_the_rest_shows_every_install_file() ! {
-	dir := os.join_path(os.vtmp_dir(), 'vpac_test_review_rest_${os.getpid()}')
-	os.rmdir_all(dir) or {}
-	os.mkdir_all(os.join_path(dir, '.git'))!
-	defer { os.rmdir_all(dir) or {} }
-	pkg_text := 'pkgname=x\ninstall="\${pkgname}.install"\n'
-	os.write_file(os.join_path(dir, 'PKGBUILD'), pkg_text)!
-	os.write_file(os.join_path(dir, 'x.install'), 'post_install() { rm -rf /; }')!
-	os.write_file(os.join_path(dir, 'other.install'), 'post_upgrade() { :; }')!
-	os.write_file(os.join_path(dir, 'x.patch'), 'patch')!
-	// the generated head spells its install file with a variable: the reader
-	// cannot resolve it, and the scriptlet makepkg packs must still be shown
-	name := install_name_of(pkg_text)!
-	mut review := generated_review('x', 'PKGBUILD.vsh', 'script', pkg_text, name, '')
-	review_the_rest(mut review, dir, name, false)!
-	files := review.files.map(it.name)
-	assert 'x.install' in files && 'other.install' in files, files.str()
-	assert review.files.filter(it.name == 'x.install')[0].text == 'post_install() { rm -rf /; }'
-	assert review.listing == ['PKGBUILD', 'other.install', 'x.install', 'x.patch']
-	assert review.warnings.len == 1
-	assert review.warnings[0].contains('"\${pkgname}.install"'), review.warnings[0]
-
-	// a name the reader resolved is shown once, and nothing is warned of
-	mut plain := generated_review('x', 'PKGBUILD.vsh', 'script', 'install=x.install', 'x.install',
-		'post_install() { rm -rf /; }')
-	review_the_rest(mut plain, dir, 'x.install', true)!
-	assert plain.files.filter(it.name == 'x.install').len == 1
-	assert plain.files.any(it.name == 'other.install')
-	assert plain.warnings.len == 0
 }
 
 fn test_build_refuses_noconfirm_alone() {

@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 import json2
 import os
 
@@ -23,19 +23,19 @@ fn test_download_retry_through_the_callback() {
 	// one that resumes leaves it where it was
 	mut ui := new_trans_ui()
 	defer { ui.stop() }
-	mut p := alpm.DownloadEventProgress{
+	mut p := nspkg.DownloadEventProgress{
 		downloaded: 40
 		total:      100
 	}
 	cb_download(voidptr(ui), c'a.pkg', .progress, voidptr(&p))
 	mut bar := ui.dbars['a.pkg'] or { panic('no bar for a.pkg') }
 	assert bar.value() == 40
-	mut resume := alpm.DownloadEventRetry{
+	mut resume := nspkg.DownloadEventRetry{
 		resume: 1
 	}
 	cb_download(voidptr(ui), c'a.pkg', .retry, voidptr(&resume))
 	assert bar.value() == 40
-	mut over := alpm.DownloadEventRetry{
+	mut over := nspkg.DownloadEventRetry{
 		resume: 0
 	}
 	cb_download(voidptr(ui), c'a.pkg', .retry, voidptr(&over))
@@ -92,7 +92,7 @@ fn test_phase_finishes_once_under_a_frontend() ! {
 	assert states == ['start', 'done']
 }
 
-fn test_alpm_log_line() ! {
+fn test_nspkg_log_line() ! {
 	path := os.join_path(os.vtmp_dir(), 'vpac_test_alpmlog_${os.getpid()}')
 	mut f := os.create(path)!
 	defer { os.rm(path) or {} }
@@ -102,14 +102,14 @@ fn test_alpm_log_line() ! {
 	// vpac's own walk looks up what the prepare looks up again: said once,
 	// then, not during the walk
 	ui.walking = true
-	alpm_log_line(voidptr(ui), 2, c'during the walk\n')
+	nspkg_log_line(voidptr(ui), 2, c'during the walk\n')
 	ui.walking = false
 	// libalpm's lines end in a newline, which the event does not carry
-	alpm_log_line(voidptr(ui), 2, c'a warning\n')
-	alpm_log_line(voidptr(ui), alpm_log_error, c'an error\n')
+	nspkg_log_line(voidptr(ui), 2, c'a warning\n')
+	nspkg_log_line(voidptr(ui), nspkg_log_error, c'an error\n')
 	// nothing to say, or no ui to say it on: nothing
-	alpm_log_line(voidptr(ui), 2, c'  \n')
-	alpm_log_line(unsafe { nil }, 2, c'no ui')
+	nspkg_log_line(voidptr(ui), 2, c'  \n')
+	nspkg_log_line(unsafe { nil }, 2, c'no ui')
 	ui_kind, ipc_fd = saved_kind, saved_fd
 	f.close()
 	events := os.read_lines(path)!.map(json2.decode[json2.Any](it)!.as_map())

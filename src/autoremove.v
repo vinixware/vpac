@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 
 // mirrors pacman's -Rns $(pacman -Qtdq) idiom: remove every orphaned
 // package, letting the transaction pull in the dependencies that become
@@ -10,7 +10,7 @@ fn autoremove(config ConfigAutoRemove) ! {
 	check_ask_db_lock(mut ui)
 
 	mut handle := init_handle(ui)!
-	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	defer { handle.release() or { went_on('release the nspkg handle', err) } }
 	defer { ui.stop() }
 	defer { trans_cleanup(handle) }
 
@@ -31,7 +31,7 @@ fn autoremove(config ConfigAutoRemove) ! {
 	check_hold(orphs.map(it.get_name()))!
 
 	s.set_text('preparing removal')
-	trans_begin(handle, alpm.TransFlag.recurse | alpm.TransFlag.no_save)!
+	trans_begin(handle, nspkg.TransFlag.recurse | nspkg.TransFlag.no_save)!
 	for pkg in orphs {
 		handle.remove_pkg(pkg)!
 	}

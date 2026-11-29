@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 import os
 import testdb
 
@@ -46,7 +46,7 @@ fn test_check_db_local() ! {
 			files:     ['usr/', 'usr/share/shared']
 		},
 	])!
-	handle := alpm.initialize(os.join_path(tmp, 'root') + '/', dbpath)!
+	handle := nspkg.initialize(os.join_path(tmp, 'root') + '/', dbpath)!
 	defer { handle.release() or {} }
 	errors := check_db_local(handle, dbpath)!
 	// a dependency nothing provides, one whose version does not match, two
@@ -74,7 +74,7 @@ fn test_check_db_local_clean() ! {
 			files: ['usr/', 'usr/lib/lib.so']
 		},
 	])!
-	handle := alpm.initialize(os.join_path(tmp, 'root') + '/', dbpath)!
+	handle := nspkg.initialize(os.join_path(tmp, 'root') + '/', dbpath)!
 	defer { handle.release() or {} }
 	assert check_db_local(handle, dbpath)! == []
 }

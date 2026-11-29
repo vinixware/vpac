@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 import os
 
 fn files(config ConfigFiles) ! {
@@ -8,8 +8,8 @@ fn files(config ConfigFiles) ! {
 	// no display: the ui is there for the did-you-mean question
 	mut ui := new_trans_ui(noconfirm: config.noconfirm)
 	defer { ui.stop() }
-	mut handle := alpm.initialize(root_path, db_path) or { return err }
-	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	mut handle := nspkg.initialize(root_path, db_path) or { return err }
+	defer { handle.release() or { went_on('release the nspkg handle', err) } }
 
 	mut pkgcache := local_pkgcache(handle)!
 
@@ -39,7 +39,7 @@ fn files(config ConfigFiles) ! {
 }
 
 // pkg_paths are the files of an installed package, as paths under the root
-fn pkg_paths(pkg &alpm.Package) []string {
+fn pkg_paths(pkg &nspkg.Package) []string {
 	return pkg.get_files().names().map('${root_path}${it}')
 }
 
@@ -56,8 +56,8 @@ struct OwnerQuery {
 // exact match as alpm_filelist_contains makes it. a file has one owner and
 // the walk stops there; a directory is shared, and every owner answers, as
 // in pacman
-fn file_owners(pkgs []&alpm.Package, q OwnerQuery) []&alpm.Package {
-	mut out := []&alpm.Package{}
+fn file_owners(pkgs []&nspkg.Package, q OwnerQuery) []&nspkg.Package {
+	mut out := []&nspkg.Package{}
 	for pkg in pkgs {
 		if pkg.get_files().contains(q.rel) != none {
 			out << pkg
@@ -180,8 +180,8 @@ fn realpath(path string) ?string {
 
 fn owner(config ConfigOwner) ! {
 	need_query(config.query, 'file')!
-	mut handle := alpm.initialize(root_path, db_path) or { return err }
-	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	mut handle := nspkg.initialize(root_path, db_path) or { return err }
+	defer { handle.release() or { went_on('release the nspkg handle', err) } }
 
 	mut pkgcache := local_pkgcache(handle)!
 

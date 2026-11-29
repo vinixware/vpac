@@ -295,7 +295,7 @@ const help_modes = [
 		usage:    '[options] [os]'
 		options:  [
 			HelpFlag{'-n, --top <n>', 'show the n fastest mirrors (default 10)'},
-			HelpFlag{'-w, --write', 'write the ranking to <os>.lip in the mirrors dir (/etc/vpac.d/mirrors), as root if needed'},
+			HelpFlag{'-w, --write', 'write the ranking to the config’s mirror file in the mirrors dir (/etc/vpac.d/mirrors), as root if needed'},
 			HelpFlag{'-m, --mirrorlist', 'print the result as mirrorlist Server lines'},
 			HelpFlag{'-o, --output <file>', 'write the Server lines to a file, as root if needed'},
 			HelpFlag{'--stdin', 'rank the mirrors listed on stdin, instead of the os mirror list'},
@@ -417,7 +417,7 @@ fn help_text() string {
 	mut out := []string{}
 	out << bold_heading('usage') + '  vpac [flags] <mode> [options] [args]'
 	out << '       --config <file>  read this config instead of ${config_path}'
-	out << '       --eval <blip>    run blip after the config, extending it for this run'
+	out << '       --eval <code>    evaluate an override in the config file’s syntax'
 	out << '       --color <when>   auto, always or never: auto styles a terminal only'
 	out << '       --ui <kind>      tty, or ipc: json lines on stdout, answers on stdin'
 	out << '       --verbose        say the housekeeping failures a run otherwise goes on from'

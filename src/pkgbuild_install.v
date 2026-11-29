@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 import os
 import time
 import vmakepkg
@@ -25,9 +25,9 @@ struct PkgbuildNode {
 // in the pkgbuild repo and placed before the package that needs it
 struct PkgbuildResolver {
 mut:
-	handle    &alpm.Handle
-	installed &alpm.List
-	sync_dbs  &alpm.List
+	handle    &nspkg.Handle
+	installed &nspkg.List
+	sync_dbs  &nspkg.List
 	// visiting holds the names on the branch being walked, so a cycle is a
 	// named error instead of a node silently skipped; done holds the ones
 	// whose nodes are already in, so they are never built twice
@@ -123,7 +123,66 @@ fn pkgbuild_build_dir(user string, base string) !string {
 // the shell on purpose, trusted as far as the config it comes from, and
 // reviewed by the user beside everything else a pkgbuild runs
 fn makepkg_line(dir string) string {
-	return 'cd ${vmakepkg.shell_quote(dir)} && ${pkgbuild_makepkg}'
+	cd := 'cd ${vmakepkg.shell_quote(dir)} && '
+	if os.uname().sysname.to_lower() == 'vinix' {
+		return cd + 'export VPAC_MAKEPKG_EXE=${vmakepkg.shell_quote(os.executable())} VPAC_MAKEPKG_ROOT=${vmakepkg.shell_quote(root_path)} VPAC_MAKEPKG_DB=${vmakepkg.shell_quote(db_path)} && ' +
+			pkgbuild_makepkg
+	}
+	return cd + pkgbuild_makepkg
+}
+
+// makepkg's bash helpers open process substitutions through /dev/fd.
+// Vinix supplies the descriptors in procfs and recreates /dev at boot.
+fn run_makepkg(user string, dir string) ! {
+	if os.uname().sysname.to_lower() == 'vinix' {
+		// makepkg queries the local database as the builder, including on first use.
+		handle := nspkg.initialize(root_path, db_path)!
+		handle.release()!
+		if !os.is_dir('/dev/fd') {
+			os.symlink('/proc/self/fd', '/dev/fd') or {
+				if !os.is_dir('/dev/fd') {
+					return error('makepkg needs /dev/fd linked to /proc/self/fd: ${err}')
+				}
+			}
+		}
+	}
+	run_as_user(user, ['sh', '-c', makepkg_line(dir)])!
+}
+
+// makepkg reads these pacman queries to check dependencies and write .BUILDINFO.
+// use the same local package cache as the transaction that installs the build.
+fn makepkg_query(args []string) !int {
+	if args.len == 0 {
+		return error('makepkg did not specify a database query')
+	}
+	handle := nspkg.initialize(os.getenv('VPAC_MAKEPKG_ROOT'), os.getenv('VPAC_MAKEPKG_DB'))!
+	defer { handle.release() or { went_on('release the nspkg handle', err) } }
+	cache := local_pkgcache(handle)!
+	match args[0] {
+		'-T' {
+			missing := unsatisfied_deps(cache, args[1..])
+			for dep in missing {
+				println(dep)
+			}
+			if missing.len > 0 {
+				return 127
+			}
+		}
+		'-Qi', '-Qq' {
+			if args.len != 1 {
+				return error('makepkg expected a query for all installed packages')
+			}
+			for pkg in cache.pkgs() {
+				if args[0] == '-Qq' {
+					println(pkg.get_name())
+				} else {
+					println('Name : ${pkg.get_name()}\nVersion : ${pkg.get_version()}\nArchitecture : ${pkg.get_arch()}')
+				}
+			}
+		}
+		else { return error('unsupported makepkg database query: ${args[0]}') }
+	}
+	return 0
 }
 
 // run_process runs a command, its arguments reaching it one by one with no
@@ -190,7 +249,7 @@ fn run_as_user(user string, args []string) ! {
 }
 
 // ReviewFile is one file a build runs, shown whole before it is built.
-// generated marks a file vpac wrote from a PKGBUILD.lip or a PKGBUILD.vsh
+// keep the generated field in the IPC review event for existing frontends.
 struct ReviewFile {
 	name      string
 	text      string
@@ -260,11 +319,7 @@ fn review_text(r ReviewEvent, title string) string {
 		out << heading(title)
 	}
 	for f in r.files {
-		out << heading(if f.generated && f.name == 'PKGBUILD' {
-			'PKGBUILD the build runs'
-		} else {
-			f.name
-		})
+		out << heading(f.name)
 		out << f.text
 	}
 	if r.listing.len > 0 {
@@ -312,6 +367,11 @@ fn archives_in(dir string) ![]string {
 	for f in os.ls(dir)! {
 		if is_pkg_archive(f) {
 			out << '${dir}/${f}'
+		} else if f.starts_with('.vpac-') && os.is_dir('${dir}/${f}') && !os.is_link('${dir}/${f}') {
+			// completed native archives live beside this build's src and pkg directories.
+			for name in os.ls('${dir}/${f}')! {
+				if is_pkg_archive(name) { out << os.join_path(dir, f, name) }
+			}
 		}
 	}
 	return out
@@ -371,8 +431,9 @@ fn review_and_build(mut ui TransUI, user string, node PkgbuildNode, config Confi
 
 	// with --nopkgbuildconfirm nothing is asked, and the review is still
 	// shown: the record of what was built stays in the output
+	source_name := build_recipe_name(dir)!
 	if !ask || ui.yesno('review the pkgbuild?') {
-		mut review := read_review(name, dir)!
+		mut review := recipe_review(user, name, dir, source_name)!
 		review.warnings = pkgbuild_warnings(node.info)
 		show_review(review, 'review ${name}')
 	}
@@ -389,9 +450,9 @@ fn review_and_build(mut ui TransUI, user string, node PkgbuildNode, config Confi
 		ui.sync()
 	}
 	build_phase(name, 'start')
-	run_as_user(user, ['sh', '-c', makepkg_line(dir)])!
+	archives := build_archives(user, dir, source_name)!
 	build_phase(name, 'done')
-	return built_packages(user, dir)!
+	return archives
 }
 
 // BuildDeclined is review_and_build's answer when the user said no
@@ -408,12 +469,12 @@ fn (e BuildDeclined) msg() string {
 // local db when the run began, and every build since was installed through
 // another one (install's): its list is the past, and what is planned, asked
 // and skipped from here on is decided on the present
-fn local_now() !(&alpm.Handle, &alpm.List) {
-	handle := alpm.initialize(root_path, db_path) or {
+fn local_now() !(&nspkg.Handle, &nspkg.List) {
+	handle := nspkg.initialize(root_path, db_path) or {
 		return error('could not read the local database: ${err.msg()}')
 	}
 	pkgs := local_pkgcache(handle) or {
-		handle.release() or { went_on('release the alpm handle', err) }
+		handle.release() or { went_on('release the nspkg handle', err) }
 		return err
 	}
 	return handle, pkgs
@@ -435,7 +496,7 @@ struct NodeStep {
 // package of its name is there at some version. the target is only ever
 // skipped by --needed, at the very version it would install. the repo
 // dependencies are the ones still missing
-fn node_step(installed &alpm.List, node PkgbuildNode, needed bool, is_target bool) NodeStep {
+fn node_step(installed &nspkg.List, node PkgbuildNode, needed bool, is_target bool) NodeStep {
 	name := node.info.name
 	if !is_target && node.wanted.len > 0
 		&& node.wanted.all(installed.find_satisfier(it) != none) {
@@ -446,7 +507,7 @@ fn node_step(installed &alpm.List, node PkgbuildNode, needed bool, is_target boo
 	}
 	if is_target && needed {
 		if local := installed.pkg_find(name) {
-			if alpm.pkg_vercmp(local.get_version(), node.info.version) == 0 {
+			if nspkg.pkg_vercmp(local.get_version(), node.info.version) == 0 {
 				return NodeStep{
 					skip: true
 					why:  '${name}-${node.info.version} is up to date, skipped'
@@ -462,7 +523,7 @@ fn node_step(installed &alpm.List, node PkgbuildNode, needed bool, is_target boo
 // node_step_now is node_step on the local db read this moment
 fn node_step_now(node PkgbuildNode, needed bool, is_target bool) !NodeStep {
 	view, installed := local_now()!
-	defer { view.release() or { went_on('release the alpm handle', err) } }
+	defer { view.release() or { went_on('release the nspkg handle', err) } }
 	return node_step(installed, node, needed, is_target)
 }
 
@@ -512,9 +573,9 @@ fn built_install_config(config ConfigInstall, archives []string, is_target bool)
 
 // pkgbuild_plan resolves target into its build plan, dependencies first,
 // against the local db read this moment and the handle's sync dbs
-fn pkgbuild_plan(handle &alpm.Handle, target string) ![]PkgbuildNode {
+fn pkgbuild_plan(handle &nspkg.Handle, target string) ![]PkgbuildNode {
 	view, installed := local_now()!
-	defer { view.release() or { went_on('release the alpm handle', err) } }
+	defer { view.release() or { went_on('release the nspkg handle', err) } }
 	mut r := PkgbuildResolver{
 		// the caller's handle outlives the plan: it is only read here
 		handle:    unsafe { handle }
@@ -528,7 +589,7 @@ fn pkgbuild_plan(handle &alpm.Handle, target string) ![]PkgbuildNode {
 // pkgbuild_install builds an AUR package and the AUR packages it needs, reviewing
 // each one, then installs what was built. the gate is the first question's
 // word, the caller's to write — the generic install question when it is empty
-fn pkgbuild_install(mut ui TransUI, mut handle &alpm.Handle, config ConfigInstall, target string, gate string) ! {
+fn pkgbuild_install(mut ui TransUI, mut handle &nspkg.Handle, config ConfigInstall, target string, gate string) ! {
 	user := invoker_user()!
 	// the plan is resolved against the installed packages as they are now:
 	// an earlier target of this run may have been built and installed since

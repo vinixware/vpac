@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 
 // orphan_pkgs are the installed dependencies that nothing kept reaches through
 // its dependencies. the kept packages are the explicitly installed ones and the
@@ -12,7 +12,7 @@ import alpm
 // a dependency reaches every installed package that satisfies it, not the
 // first one alone: pacman's compute_requiredby counts a requirer for each
 // provider, so two providers of one virtual name are both kept
-fn orphan_pkgs(mut pkgcache alpm.List, optional_too bool) []&alpm.Package {
+fn orphan_pkgs(mut pkgcache nspkg.List, optional_too bool) []&nspkg.Package {
 	installed := pkgcache.pkgs()
 	// who could answer for a name: the package called it, and every one
 	// that provides it, by its place in installed; the version is libalpm's to compare, below
@@ -26,7 +26,7 @@ fn orphan_pkgs(mut pkgcache alpm.List, optional_too bool) []&alpm.Package {
 		}
 	}
 	mut reached := map[string]bool{}
-	mut queue := []&alpm.Package{}
+	mut queue := []&nspkg.Package{}
 	for pkg in installed {
 		if pkg.get_reason() != .depend || (!optional_too && pkg.compute_optional_for().len > 0) {
 			reached[pkg.get_name()] = true
@@ -45,7 +45,7 @@ fn orphan_pkgs(mut pkgcache alpm.List, optional_too bool) []&alpm.Package {
 				}
 				// a list of the one candidate, for alpm_find_satisfier's
 				// version and provision comparison
-				one := &alpm.List(unsafe { nil }).add(voidptr(cand))
+				one := &nspkg.List(unsafe { nil }).add(voidptr(cand))
 				satisfied := one.find_satisfier(depstring) != none
 				one.free()
 				if satisfied {
@@ -59,8 +59,8 @@ fn orphan_pkgs(mut pkgcache alpm.List, optional_too bool) []&alpm.Package {
 }
 
 fn orphans(config ConfigOrphans) ! {
-	mut handle := alpm.initialize(root_path, db_path) or { return err }
-	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	mut handle := nspkg.initialize(root_path, db_path) or { return err }
+	defer { handle.release() or { went_on('release the nspkg handle', err) } }
 
 	mut pkgcache := local_pkgcache(handle)!
 

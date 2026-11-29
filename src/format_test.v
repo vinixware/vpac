@@ -62,18 +62,18 @@ fn test_reason_spellings() ! {
 	// every reason in both spellings, and the frontend's key is a word mark
 	// reads back as that reason
 	for reason, want in {
-		alpm.PackageReason.explicit: ['explicit', 'explicitly installed']
-		alpm.PackageReason.depend:   ['depend', 'installed as a dependency']
-		alpm.PackageReason.unknown:  ['unknown', 'unknown']
+		nspkg.PackageReason.explicit: ['explicit', 'explicitly installed']
+		nspkg.PackageReason.depend:   ['depend', 'installed as a dependency']
+		nspkg.PackageReason.unknown:  ['unknown', 'unknown']
 	} {
 		assert [reason_key(reason), reason_to_str(reason)] == want
 		assert parse_reason(reason_key(reason))! == reason
 	}
 	for short, reason in {
-		'e':          alpm.PackageReason.explicit
-		'dep':        alpm.PackageReason.depend
-		'dependency': alpm.PackageReason.depend
-		'u':          alpm.PackageReason.unknown
+		'e':          nspkg.PackageReason.explicit
+		'dep':        nspkg.PackageReason.depend
+		'dependency': nspkg.PackageReason.depend
+		'u':          nspkg.PackageReason.unknown
 	} {
 		assert parse_reason(short)! == reason
 	}

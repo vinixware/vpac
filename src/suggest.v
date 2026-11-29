@@ -1,12 +1,12 @@
 @[has_globals]
 module main
 
-import alpm
+import nspkg
 import strings
 
 // suggest_thold is how close a name must be to be suggested. it is the fuzzy
 // search measure, a little stricter, since the user is asked about the answer
-// (options :suggest) sets it
+// (options #:suggest) sets it
 __global suggest_thold = 0.85
 
 // closest_name is the name nearest to query, when it is near enough: a score
@@ -43,12 +43,12 @@ fn did_you_mean(mut ui TransUI, query string, names []string) !string {
 	return error('unknown package: "${query}"')
 }
 
-fn pkg_names(pkgs []&alpm.Package) []string {
+fn pkg_names(pkgs []&nspkg.Package) []string {
 	return pkgs.map(it.get_name())
 }
 
 // sync_names lists the names of the packages in the sync dbs
-fn sync_names(dbs []&alpm.DB) []string {
+fn sync_names(dbs []&nspkg.DB) []string {
 	mut names := []string{}
 	for db in dbs {
 		mut pkgcache := db.get_pkgcache() or { continue }
@@ -58,14 +58,14 @@ fn sync_names(dbs []&alpm.DB) []string {
 }
 
 // all_names lists the names of the installed packages and of the sync dbs
-fn all_names(handle &alpm.Handle, dbs []&alpm.DB) []string {
+fn all_names(handle &nspkg.Handle, dbs []&nspkg.DB) []string {
 	mut names := local_names(handle)
 	names << sync_names(dbs)
 	return names
 }
 
 // local_names lists the names of the installed packages
-fn local_names(handle &alpm.Handle) []string {
+fn local_names(handle &nspkg.Handle) []string {
 	localdb := handle.get_localdb() or { return []string{} }
 	mut pkgcache := localdb.get_pkgcache() or { return []string{} }
 	return pkg_names(pkgcache.pkgs())

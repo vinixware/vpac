@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 import os
 
 fn test_unsatisfied_deps() ! {
@@ -18,7 +18,7 @@ fn test_unsatisfied_deps() ! {
 		os.mkdir_all(dir)!
 		os.write_file(os.join_path(dir, 'desc'), '%NAME%\n${name}\n\n%VERSION%\n5.9-1\n\n${extra}')!
 	}
-	handle := alpm.initialize(os.join_path(tmp, 'root') + '/', os.join_path(tmp, 'db') + '/')!
+	handle := nspkg.initialize(os.join_path(tmp, 'root') + '/', os.join_path(tmp, 'db') + '/')!
 	defer { handle.release() or {} }
 	pkgcache := handle.get_localdb()!.get_pkgcache() or { return error('empty db') }
 

@@ -1,12 +1,12 @@
 module main
 
-import alpm
+import nspkg
 
 #include <stdlib.h>
 
 // is_url reports whether an install target is a URL rather than a name or
-// path. like pacman, anything with a scheme is one: libalpm's fetcher, curl,
-// knows which schemes it can fetch (file://, ftps://, ...). the scheme is
+// path. like pacman, anything with a scheme is one: the selected nspkg downloader
+// decides which schemes it supports. the scheme is
 // spelled the RFC writes it — a letter, then letters, digits, '.', '+', '-',
 // closed by '://' — so a path with a stray '://', which is a legal file
 // name, keeps being a path
@@ -32,9 +32,9 @@ fn is_url(target string) bool {
 
 // fetch_url downloads a package from a URL into the cache with libalpm, so the
 // download user and the progress bars are the same as for repo packages
-fn fetch_url(handle &alpm.Handle, url string) !string {
+fn fetch_url(handle &nspkg.Handle, url string) !string {
 	// libalpm appends to the head of the list, so it needs the address of the head
-	mut urls := &alpm.List(unsafe { nil })
+	mut urls := &nspkg.List(unsafe { nil })
 	url_head := &urls
 	url_head.append_strdup(url)
 	defer {
@@ -67,7 +67,7 @@ fn fetch_url(handle &alpm.Handle, url string) !string {
 // signature level its archive is loaded at: libalpm fetches the .sig beside
 // the url when the level checks packages, and the load verifies it. none
 // when the level requires a signature, which leaves nothing to warn of
-fn url_trust_warning(target string, level alpm.SigLevel) ?string {
+fn url_trust_warning(target string, level nspkg.SigLevel) ?string {
 	if !level.has(.package) {
 		return '${target}: package signatures are not checked'
 	}
@@ -82,7 +82,7 @@ fn url_trust_warning(target string, level alpm.SigLevel) ?string {
 // whatever libalpm asks on the way goes through the install's prompter. the
 // warning before it says what the remote file signature level will check.
 // it returns the cached file, installed then with the other targets
-fn fetch_target_url(mut ui TransUI, handle &alpm.Handle, target string) !string {
+fn fetch_target_url(mut ui TransUI, handle &nspkg.Handle, target string) !string {
 	level := handle.option_get_remote_file_siglevel() or {
 		return error('could not read the remote file signature level')
 	}

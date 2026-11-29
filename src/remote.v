@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 import os
 
 // a target is a local package file if a file with that name exists,
@@ -22,7 +22,7 @@ struct FileTarget {
 // libalpm's integrity pass at commit skips one loaded from a file as valid
 // already — so a level of 0 here would let a bad signature beside the
 // archive install unread
-fn load_file_target(handle &alpm.Handle, t FileTarget) !&alpm.Package {
+fn load_file_target(handle &nspkg.Handle, t FileTarget) !&nspkg.Package {
 	origin := if t.fetched { 'remote' } else { 'local' }
 	got := if t.fetched {
 		handle.option_get_remote_file_siglevel()
@@ -36,7 +36,7 @@ fn load_file_target(handle &alpm.Handle, t FileTarget) !&alpm.Package {
 }
 
 // find_repo_pkg looks a name up in the sync dbs, in order
-fn find_repo_pkg(dbs []&alpm.DB, name string) ?&alpm.Package {
+fn find_repo_pkg(dbs []&nspkg.DB, name string) ?&nspkg.Package {
 	for db in dbs {
 		if p := db.get_pkg(name) {
 			return p
@@ -46,7 +46,7 @@ fn find_repo_pkg(dbs []&alpm.DB, name string) ?&alpm.Package {
 }
 
 // add_pkg_once adds a package unless one with its name is already in the list
-fn add_pkg_once(mut pkgs []&alpm.Package, pkg &alpm.Package) {
+fn add_pkg_once(mut pkgs []&nspkg.Package, pkg &nspkg.Package) {
 	if pkgs.any(it.get_name() == pkg.get_name()) {
 		return
 	}
@@ -60,7 +60,7 @@ fn add_pkg_once(mut pkgs []&alpm.Package, pkg &alpm.Package) {
 // so there is nothing to choose). it answers whether the name was a group at
 // all, and how many members went in. a group with nothing left to install
 // is said, not passed over in silence: it is still a target that resolved
-fn expand_group(mut pkgs []&alpm.Package, mut ui TransUI, handle &alpm.Handle, dbs []&alpm.DB, name string, ask bool) (bool, int) {
+fn expand_group(mut pkgs []&nspkg.Package, mut ui TransUI, handle &nspkg.Handle, dbs []&nspkg.DB, name string, ask bool) (bool, int) {
 	found, members := sync_group_members(dbs, name)
 	if !found {
 		return false, 0
@@ -68,7 +68,7 @@ fn expand_group(mut pkgs []&alpm.Package, mut ui TransUI, handle &alpm.Handle, d
 	mut news := []GroupMember{}
 	for m in members {
 		if local := handle.find_local_pkg(m.pkg.get_name()) {
-			if alpm.pkg_vercmp(local.get_version(), m.pkg.get_version()) >= 0 {
+			if nspkg.pkg_vercmp(local.get_version(), m.pkg.get_version()) >= 0 {
 				continue
 			}
 		}
@@ -93,11 +93,11 @@ fn expand_group(mut pkgs []&alpm.Package, mut ui TransUI, handle &alpm.Handle, d
 // install is left out, with pacman's warning. libalpm's needed flag does the
 // same inside add_pkg, warning through its log; here the targets are left
 // out before they reach the transaction, so its listing never shows them
-fn skip_up_to_date(handle &alpm.Handle, pkgs []&alpm.Package) []&alpm.Package {
-	mut out := []&alpm.Package{}
+fn skip_up_to_date(handle &nspkg.Handle, pkgs []&nspkg.Package) []&nspkg.Package {
+	mut out := []&nspkg.Package{}
 	for pkg in pkgs {
 		if local := handle.find_local_pkg(pkg.get_name()) {
-			if alpm.pkg_vercmp(local.get_version(), pkg.get_version()) == 0 {
+			if nspkg.pkg_vercmp(local.get_version(), pkg.get_version()) == 0 {
 				warn('${pkg.get_name()}-${pkg.get_version()} is up to date, skipped')
 				continue
 			}
@@ -113,11 +113,11 @@ fn skip_up_to_date(handle &alpm.Handle, pkgs []&alpm.Package) []&alpm.Package {
 // up only to decide what to upgrade with, and the provider question that
 // counts comes again in the prepare. the walking window is this function's
 // whole body, so its defer is exactly as wide as the walks
-fn walk_upgrade_deps(mut ui TransUI, handle &alpm.Handle, mut pkgs []&alpm.Package, mut added map[string]bool) ! {
+fn walk_upgrade_deps(mut ui TransUI, handle &nspkg.Handle, mut pkgs []&nspkg.Package, mut added map[string]bool) ! {
 	ui.walking = true
 	defer { ui.walking = false }
 	sync_dbs := handle.get_syncdbs()!
-	mut upgrades := []&alpm.Package{}
+	mut upgrades := []&nspkg.Package{}
 	upgrades << pkgs
 	for pkg in pkgs {
 		for dep in handle.outdated_deps(sync_dbs, pkg) {
@@ -145,7 +145,7 @@ fn walk_upgrade_deps(mut ui TransUI, handle &alpm.Handle, mut pkgs []&alpm.Packa
 }
 
 // install_reason is the reason --asdeps or --asexplicit asks for, if any
-fn install_reason(config ConfigInstall) ?alpm.PackageReason {
+fn install_reason(config ConfigInstall) ?nspkg.PackageReason {
 	if config.asdeps {
 		return .depend
 	}
@@ -160,8 +160,8 @@ fn install_reason(config ConfigInstall) ?alpm.PackageReason {
 // every package of the transaction, the outdated dependencies vpac upgrades
 // along with the targets too, so the reason is set on the targets alone once
 // they are in, under the db lock as pacman's -D does it
-fn mark_installed(handle &alpm.Handle, names []string, reason alpm.PackageReason) ! {
-	trans_begin(handle, alpm.trans_flag_0)!
+fn mark_installed(handle &nspkg.Handle, names []string, reason nspkg.PackageReason) ! {
+	trans_begin(handle, nspkg.trans_flag_0)!
 	defer { trans_cleanup(handle) }
 	for name in names {
 		pkg := handle.find_local_pkg(name) or { continue }
@@ -175,7 +175,7 @@ fn mark_installed(handle &alpm.Handle, names []string, reason alpm.PackageReason
 // it also adds the outdated dependencies of each one, then lists everything the
 // transaction touches and asks before committing. it returns false when the user
 // declines
-fn install_pkgs(handle &alpm.Handle, mut ui TransUI, mut pkgs []&alpm.Package, config ConfigInstall) !bool {
+fn install_pkgs(handle &nspkg.Handle, mut ui TransUI, mut pkgs []&nspkg.Package, config ConfigInstall) !bool {
 	mut s := ui.spinner(text: 'preparing transaction')
 	s.start()
 	defer { stop_spinner(mut s) }
@@ -270,7 +270,7 @@ fn install(config ConfigInstall) ! {
 	// drawing on the same display and asking through the same prompter as
 	// the transaction's own downloads
 	mut handle := init_handle(ui)!
-	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	defer { handle.release() or { went_on('release the nspkg handle', err) } }
 	defer { ui.stop() }
 	defer { trans_cleanup(handle) }
 	trans_options(config).apply(handle)!
@@ -308,7 +308,7 @@ fn install(config ConfigInstall) ! {
 		check_sync_fresh(mut ui, mut handle)!
 	}
 
-	mut pkgs := []&alpm.Package{}
+	mut pkgs := []&nspkg.Package{}
 	for f in file_targets {
 		add_pkg_once(mut pkgs, load_file_target(handle, f)!)
 	}
@@ -359,7 +359,7 @@ fn install(config ConfigInstall) ! {
 
 	mut pkgbuild_builds := []string{}
 	if config.pkgbuild && pkgbuild_repos().len == 0 {
-		return error('no pkgbuild repo in the config: add (repo :name "aur" :type "pkgbuild" :src "https://aur.archlinux.org")')
+		return error('no pkgbuild repo in the config: add (repo #:name "aur" #:type "pkgbuild" #:src "https://aur.archlinux.org")')
 	}
 	for name in pkgbuild {
 		if config.pkgbuild {

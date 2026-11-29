@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 
 // Target is a target as the command line spells it, parted the way pacman's
 // process_target parts one: 'repo/name' names the db to look in, and a bare
@@ -40,7 +40,7 @@ fn local_target_name(target string) string {
 // one its prefix names. the prefix is a scope, not decoration: a name the
 // config does not carry is pacman's 'database not found', never a search of
 // everything with the prefix dropped
-fn scope_dbs(dbs []&alpm.DB, repo string) ![]&alpm.DB {
+fn scope_dbs(dbs []&nspkg.DB, repo string) ![]&nspkg.DB {
 	if repo == '' {
 		return dbs
 	}
@@ -62,7 +62,7 @@ fn has_constraint(name string) bool {
 // may be something a package provides too, which the modes that only read
 // take and the ones that write do not: 'vpac r sh' must not come to mean
 // bash
-fn find_local_target(pkgcache &alpm.List, name string, providers bool) ?&alpm.Package {
+fn find_local_target(pkgcache &nspkg.List, name string, providers bool) ?&nspkg.Package {
 	if p := pkgcache.pkg_find(name) {
 		return p
 	}
@@ -79,14 +79,14 @@ fn find_local_target(pkgcache &alpm.List, name string, providers bool) ?&alpm.Pa
 // packages and several providers. named says the db was named with the
 // target, which makes it one to install from for this lookup whatever its
 // usage, as in pacman
-fn find_sync_target(handle &alpm.Handle, dbs []&alpm.DB, name string, named bool) ?&alpm.Package {
+fn find_sync_target(handle &nspkg.Handle, dbs []&nspkg.DB, name string, named bool) ?&nspkg.Package {
 	if name == '' {
 		return none
 	}
 	if p := find_repo_pkg(dbs, name) {
 		return p
 	}
-	mut list := unsafe { &alpm.List(nil) }
+	mut list := unsafe { &nspkg.List(nil) }
 	for db in dbs {
 		list = list.add(db)
 	}
@@ -94,7 +94,7 @@ fn find_sync_target(handle &alpm.Handle, dbs []&alpm.DB, name string, named bool
 	if !named {
 		return handle.find_dbs_satisfier(list, name)
 	}
-	mut restore := map[int]alpm.DBUsage{}
+	mut restore := map[int]nspkg.DBUsage{}
 	for i, db in dbs {
 		usage := db.get_usage() or { continue }
 		if !usage.has(.install) {
@@ -114,13 +114,13 @@ fn find_sync_target(handle &alpm.Handle, dbs []&alpm.DB, name string, named bool
 // GroupMember is one package of a sync group, with the db that carries it
 struct GroupMember {
 	repo string
-	pkg  &alpm.Package
+	pkg  &nspkg.Package
 }
 
 // sync_group_members are the packages of a group across the dbs, in db
 // order; a name a later db repeats is the earlier db's, as libalpm's
 // alpm_find_group_pkgs has it. found says a db had the group at all
-fn sync_group_members(dbs []&alpm.DB, name string) (bool, []GroupMember) {
+fn sync_group_members(dbs []&nspkg.DB, name string) (bool, []GroupMember) {
 	mut found := false
 	mut out := []GroupMember{}
 	mut seen := map[string]bool{}

@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 import term
 
 enum PrintMode {
@@ -41,7 +41,7 @@ fn field_cell(field string, value string) Cell {
 	}
 }
 
-fn (mut l Listing) add_pkg(pkg &alpm.Package, source string) {
+fn (mut l Listing) add_pkg(pkg &nspkg.Package, source string) {
 	l.entries << ListEntry{
 		name:   pkg.get_name()
 		values: if l.mode == .minimal {
@@ -53,7 +53,7 @@ fn (mut l Listing) add_pkg(pkg &alpm.Package, source string) {
 }
 
 // add_member adds a member of a group, search -g's
-fn (mut l Listing) add_member(pkg &alpm.Package, source string, group string) {
+fn (mut l Listing) add_member(pkg &nspkg.Package, source string, group string) {
 	l.add_pkg(pkg, source)
 	last := l.entries.pop()
 	l.entries << ListEntry{
@@ -130,7 +130,7 @@ fn listing_row(fields []string, e ListEntry) Row {
 // the same reason as a frontend reads it. every reason is named in both, no
 // else: one libalpm adds fails the build here, rather than reading as
 // 'unknown' in one spelling and something else in the other
-pub fn reason_to_str(reason alpm.PackageReason) string {
+pub fn reason_to_str(reason nspkg.PackageReason) string {
 	return match reason {
 		.explicit { 'explicitly installed' }
 		.depend { 'installed as a dependency' }
@@ -138,7 +138,7 @@ pub fn reason_to_str(reason alpm.PackageReason) string {
 	}
 }
 
-pub fn validation_to_str(validation alpm.PkgValidation) string {
+pub fn validation_to_str(validation nspkg.PkgValidation) string {
 	if validation == .unknown {
 		return 'unknown'
 	}
@@ -146,19 +146,19 @@ pub fn validation_to_str(validation alpm.PkgValidation) string {
 		return 'none'
 	}
 	mut parts := []string{}
-	if int(validation) & int(alpm.PkgValidation.md5sum) != 0 {
+	if int(validation) & int(nspkg.PkgValidation.md5sum) != 0 {
 		parts << 'MD5 checksum'
 	}
-	if int(validation) & int(alpm.PkgValidation.sha256sum) != 0 {
+	if int(validation) & int(nspkg.PkgValidation.sha256sum) != 0 {
 		parts << 'SHA-256 checksum'
 	}
-	if int(validation) & int(alpm.PkgValidation.signature) != 0 {
+	if int(validation) & int(nspkg.PkgValidation.signature) != 0 {
 		parts << 'signature'
 	}
 	return parts.join(', ')
 }
 
-fn depends_text(deps &alpm.List) string {
+fn depends_text(deps &nspkg.List) string {
 	mut d := unsafe { deps }
 	return d.depends().map(|dep| dep.compute_string()).join(', ')
 }
@@ -200,7 +200,7 @@ fn wrap_items(items []string, avail int) []string {
 // info_fields collects what info shows of a package: the fields asked for,
 // in order. an empty one is left out unless the fields were named on the
 // command line (explicit)
-fn info_fields(pkg &alpm.Package, fields []string, explicit bool) []InfoField {
+fn info_fields(pkg &nspkg.Package, fields []string, explicit bool) []InfoField {
 	source := pkg_source(pkg)
 	mut out := []InfoField{}
 	for f in fields {

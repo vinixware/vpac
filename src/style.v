@@ -7,7 +7,7 @@ import term
 // 'never' decide for every stream, as pacman's --color does
 __global color_flag = 'auto'
 // color_given is whether the command line spelled a --color: the config's
-// (options :color) is the default only when it did not
+// (options #:color) is the default only when it did not
 __global color_given = false
 
 // color_on is whether a stream gets styled: stdout, or stderr with err
@@ -21,7 +21,7 @@ fn color_on(err bool) bool {
 	}
 }
 
-// style_names are the styles a theme may name, (color :role [...]): the
+// style_names are the styles a theme may name, (color #:role #(...)): the
 // terminal's attributes and its sixteen colors
 const style_names = ['none', 'bold', 'dim', 'italic', 'underline', 'reverse', 'black', 'red', 'green',
 	'yellow', 'blue', 'magenta', 'cyan', 'white', 'gray', 'bright_black', 'bright_red', 'bright_green',

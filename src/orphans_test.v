@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 import os
 import testdb
 
@@ -82,7 +82,7 @@ fn test_orphan_pkgs() ! {
 		},
 	])!
 
-	handle := alpm.initialize(os.join_path(tmp, 'root') + '/', os.join_path(tmp, 'db') + '/')!
+	handle := nspkg.initialize(os.join_path(tmp, 'root') + '/', os.join_path(tmp, 'db') + '/')!
 	defer { handle.release() or {} }
 	localdb := handle.get_localdb()!
 	mut pkgcache := localdb.get_pkgcache() or { return error('the fake local db has no packages') }

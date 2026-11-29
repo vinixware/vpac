@@ -1,0 +1,36 @@
+defpkgbuild(vilesmoke,
+  #:pkgname, "vilesmoke",
+  #:pkgver, "1.0",
+  #:pkgrel, 1,
+  #:pkgdesc, "a smoke test for native Vile package recipes",
+  #:arch, [#:x86-64, #:aarch64, #:riscv64],
+  #:url, "https://example.org/vilesmoke",
+  #:license, "MIT",
+  #:makedepends, ["gcc"],
+  #:source, ["vilesmoke.c", "readme.txt"],
+  #:b2sums, ["733e536662bcac5fd7546b3611511e4b5a5443b193dff30a7858f12d7ab478e7613a51de2bbade418c8eefbb192b956460a3a91f2f9613582a11fe707217efb0",
+             "6879484c83ae728a6f6a342867f9c254b6c5c3402821aa02bb460ee898c8f5045e5cec1a0c707f4667e4045a0b3d4cbac47d01cd6ac486153caa3d59c97faf9b"],
+
+  #:build, fn() {
+    run("cc", "-o", "vilesmoke", "vilesmoke.c")
+    display("vilesmoke: build finished")
+    newline()
+  },
+  #:package, fn() {
+    run("install", "-Dm755", "vilesmoke", string-append(pkgdir(), "/usr/bin/vilesmoke"))
+    for-each(fn(doc) {
+      run("install", "-Dm644", doc, string-append(pkgdir(), "/usr/share/doc/vilesmoke/", doc))
+    }, glob("*.txt"))
+    display("vilesmoke: package finished")
+    newline()
+  },
+
+  ; nspkg passes the version being installed to each hook.
+  #:pre-install, fn(newver) {
+    display(string-append("vilesmoke: pre-installing ", newver))
+    newline()
+  },
+  #:post-install, fn(newver) {
+    display(string-append("vilesmoke: installed ", newver, ", run vilesmoke for a hello"))
+    newline()
+  })

@@ -1,12 +1,12 @@
 module main
 
-import alpm
+import nspkg
 import os
 
 // backups_of lists the backup entries of a package: the config files whose
 // expected md5 the db records
-fn backups_of(pkg &alpm.Package) []&alpm.Backup {
-	mut out := []&alpm.Backup{}
+fn backups_of(pkg &nspkg.Package) []&nspkg.Backup {
+	mut out := []&nspkg.Backup{}
 	mut node := pkg.get_backup()
 	for node != unsafe { nil } {
 		if b := node.get_backup() {
@@ -53,7 +53,7 @@ fn verify(config ConfigVerify) !int {
 	mut ui := new_trans_ui()
 	// the configured handle: -kk needs the NoExtract globs
 	mut handle := init_handle(ui)!
-	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	defer { handle.release() or { went_on('release the nspkg handle', err) } }
 	defer { ui.stop() }
 
 	mut pkgcache := local_pkgcache(handle)!
@@ -71,7 +71,7 @@ fn verify(config ConfigVerify) !int {
 		// a target is a name, a versioned dependency or something provided,
 		// as pacman's -Qk resolves it; one that names nothing installed is
 		// reported and counted, and the rest are checked
-		pkgs = []&alpm.Package{}
+		pkgs = []&nspkg.Package{}
 		for target in config.query {
 			pkg := find_local_target(pkgcache, local_target_name(target), true) or {
 				target_error('package "${target}" was not found')
@@ -162,7 +162,7 @@ fn verify(config ConfigVerify) !int {
 				if hash := backups[name] {
 					// a checksum that libalpm cannot calculate counts as a
 					// problem, as pacman's "failed to calculate" does
-					md5 := alpm.compute_md5sum(path) or {
+					md5 := nspkg.compute_md5sum(path) or {
 						lines << VerifyLine{true, '${pkg.get_name()}: ${path} (failed to calculate MD5 checksum)'}
 						problems++
 						continue

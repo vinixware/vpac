@@ -1,7 +1,7 @@
 @[has_globals]
 module main
 
-import alpm
+import nspkg
 import time
 import v.profiler
 
@@ -15,13 +15,13 @@ const pkg_field_names = ['source', 'name', 'version', 'description', 'arch', 'ur
 // search_default_fields are the columns of a search unless --fields says otherwise
 const search_default_fields = ['source', 'name', 'version', 'description']
 
-// cfg_search_fields are the columns the config asks for, (search :fields):
+// cfg_search_fields are the columns the config asks for, (search #:fields):
 // search_default_fields unless it says otherwise. cfg_search_thold is the
-// fuzzy search's threshold when --thold names none, (search :thold)
+// fuzzy search's threshold when --thold names none, (search #:thold)
 __global cfg_search_fields = ['source', 'name', 'version', 'description']
 __global cfg_search_thold = 0.9
-// what a mode starts from when its flag names nothing: (clean :keep), the
-// versions of a package the cache keeps, and (tree :depth), how deep a tree
+// what a mode starts from when its flag names nothing: (clean #:keep), the
+// versions of a package the cache keeps, and (tree #:depth), how deep a tree
 // is drawn; 0 leaves each to the mode
 __global cfg_clean_keep = 0
 __global cfg_tree_depth = 0
@@ -50,13 +50,13 @@ fn parse_fields(spec string, defaults []string) ![]string {
 // borrowed pointer, and strs() walks it without writing to it — the mut
 // binding is only the mutable receiver the method spells, never a write to
 // the C list
-fn strs_text(list &alpm.List) string {
+fn strs_text(list &nspkg.List) string {
 	mut l := unsafe { list }
 	return l.strs().join(', ')
 }
 
-// pkg_source is where an alpm package comes from: 'local', or the sync repo
-fn pkg_source(pkg &alpm.Package) string {
+// pkg_source is where an nspkg package comes from: 'local', or the sync repo
+fn pkg_source(pkg &nspkg.Package) string {
 	origin := pkg.get_origin()
 	if origin == .file {
 		return 'file'
@@ -71,7 +71,7 @@ fn pkg_source(pkg &alpm.Package) string {
 // pkg_field_items gives a field's value as separate items, for the fields that
 // wrap their lists across lines. none for the fields whose value is one piece
 // of text
-fn pkg_field_items(pkg &alpm.Package, field string) ?[]string {
+fn pkg_field_items(pkg &nspkg.Package, field string) ?[]string {
 	return match field {
 		'licenses' {
 			pkg.get_licenses().strs()
@@ -112,7 +112,7 @@ fn pkg_field_items(pkg &alpm.Package, field string) ?[]string {
 // optdepend_text is one line of the optional deps: name, then its reason. an
 // installed package marks the deps the local db satisfies, as pacman's -Qi
 // does; a sync package's list stays bare, like pacman's -Si
-fn optdepend_text(d alpm.Depend, pkg &alpm.Package) string {
+fn optdepend_text(d nspkg.Depend, pkg &nspkg.Package) string {
 	name := d.get_name()
 	desc := d.get_desc()
 	text := if desc == '' { name } else { '${name}: ${desc}' }
@@ -130,9 +130,9 @@ fn optdepend_text(d alpm.Depend, pkg &alpm.Package) string {
 	return text
 }
 
-// pkg_field is one field of an alpm package. '' when the field does not apply,
+// pkg_field is one field of an nspkg package. '' when the field does not apply,
 // such as the install fields of a package that is not installed
-fn pkg_field(pkg &alpm.Package, source string, field string) string {
+fn pkg_field(pkg &nspkg.Package, source string, field string) string {
 	sync := pkg.get_origin() == .syncdb
 	return match field {
 		'source' {

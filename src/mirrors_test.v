@@ -1,24 +1,28 @@
 @[has_globals]
 module main
 
-import blip.vlib.blip.machine
+import vile.scheme
 import net
+import os
 import sync
 import time
 
-// mirrors_machine is a blip machine set up the way load_config sets one up,
+// mirrors_machine is a scheme machine set up the way load_config sets one up,
 // for what a mirrors file needs
-fn mirrors_machine() &machine.Machine {
-	mut m := machine.new_standalone(&QuietConfigHost{})
-	m.prims['array-append!'] = prim_array_append
+fn mirrors_machine() !&scheme.VM {
+	mut m := scheme.new_with_options(max_steps: 100_000_000)!
+	m.register('defined?', prim_defined)!
 	return m
 }
 
-fn mirrors_read(mut m machine.Machine, var string) ![]string {
-	return m.run_str(var)!.as_vector().data.map(it.as_string())
+fn mirrors_read(mut m scheme.VM, var string) ![]string {
+	items := m.lookup(var)!.list_items()!
+	mut urls := []string{}
+	for item in items { urls << item.as_string()! }
+	return urls
 }
 
-fn test_mirrors_lip_round_trip() ! {
+fn test_ranked_mirror_files_round_trip() ! {
 	urls := [
 		'https://ok.example/' + r'$repo/os/$arch',
 		'https://quote.example/a"b',
@@ -26,30 +30,48 @@ fn test_mirrors_lip_round_trip() ! {
 		'https://newline.example/a\nb',
 		'https://tab.example/a\tb',
 		// closes its string and the form, then defines something
-		'https://x.example/"]) (define pwned 1) (array-append! mirrors-arch ["',
+		'https://x.example/")) (define pwned 1) (append mirrors-arch (list "',
 	]
-	text := mirrors_lip('arch', urls, '2026-11-08')
-	assert text.starts_with('; mirrors for arch, ranked by vpac k -w on 2026-11-08\n')
-	mut m := mirrors_machine()
-	m.run_str(text)!
-	assert mirrors_read(mut m, 'mirrors-arch')! == urls
-	if _ := m.run_str('pwned') {
-		assert false, 'a url ran as code'
+	for native in [false, true] {
+		text := ranked_mirrors('arch', urls, '2026-11-08', native)!
+		assert text.starts_with('; mirrors for arch, ranked by vpac k -w on 2026-11-08\n')
+		mut m := mirrors_machine()!
+		if native { m.eval_alt(text)! } else { m.eval(text)! }
+		assert mirrors_read(mut m, 'mirrors-arch')! == urls
+		if _ := m.eval('pwned') {
+			assert false, 'a url ran as code'
+		}
 	}
 }
 
-fn test_mirrors_lip_appends() ! {
+fn test_mirrors_scm_appends() ! {
 	// the file adds to a list the config may have started already
-	mut m := mirrors_machine()
-	m.run_str('(define mirrors-arch ["https://first.example/"])')!
-	m.run_str(mirrors_lip('arch', ['https://second.example/'], 'today'))!
+	mut m := mirrors_machine()!
+	m.eval('(define mirrors-arch #("https://first.example/"))')!
+	m.eval(ranked_mirrors('arch', ['https://second.example/'], 'today', false)!)!
 	assert mirrors_read(mut m, 'mirrors-arch')! == ['https://first.example/', 'https://second.example/']
 }
 
-fn test_mirrors_lip_empty() ! {
-	mut m := mirrors_machine()
-	m.run_str(mirrors_lip('artix', [], 'today'))!
+fn test_mirrors_scm_empty() ! {
+	mut m := mirrors_machine()!
+	m.eval(ranked_mirrors('artix', [], 'today', false)!)!
 	assert mirrors_read(mut m, 'mirrors-artix')!.len == 0
+}
+
+fn test_ranked_mirrors_load_from_config() ! {
+	dir := os.join_path(os.vtmp_dir(), 'vpac_ranked_config_${os.getpid()}')
+	os.mkdir_all(dir)!
+	defer {
+		reset_config()
+		os.rmdir_all(dir) or { went_on('remove the test config', err) }
+	}
+	urls := ['https://one.example/\$repo/os/\$arch', 'https://two.example/\$repo/os/\$arch']
+	os.write_file(os.join_path(dir, 'mirrors.scm'), ranked_mirrors('artix', urls, 'today', false)!)!
+	path := os.join_path(dir, 'config.scm')
+	os.write_file(path, '(load "mirrors.scm")\n(repo #:name "system" #:src mirrors-artix)')!
+	load_config(path, [])!
+	assert cfg_repos.len == 1
+	assert cfg_repos[0].servers == urls
 }
 
 // ProbeTally is what a fake probe records across the batch's threads: how

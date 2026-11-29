@@ -1,12 +1,12 @@
 module main
 
-import alpm
+import nspkg
 
 // filter_sync_dbs loads the sync dbs when a filter compares the installed
 // packages with them. the other filters need no sync data
-fn filter_sync_dbs(mut ui TransUI, mut handle &alpm.Handle, config ConfigSearch) ![]&alpm.DB {
+fn filter_sync_dbs(mut ui TransUI, mut handle &nspkg.Handle, config ConfigSearch) ![]&nspkg.DB {
 	if !(config.foreign || config.native || config.upgrades) {
-		return []&alpm.DB{}
+		return []&nspkg.DB{}
 	}
 	dbs := init_repos(mut handle)!
 	check_sync_fresh(mut ui, mut handle)!
@@ -15,7 +15,7 @@ fn filter_sync_dbs(mut ui TransUI, mut handle &alpm.Handle, config ConfigSearch)
 
 // pkg_matches_filter is true when an installed package passes every filter
 // given, the way pacman's -Q filters combine
-fn pkg_matches_filter(pkg &alpm.Package, config ConfigSearch, sync_dbs []&alpm.DB) bool {
+fn pkg_matches_filter(pkg &nspkg.Package, config ConfigSearch, sync_dbs []&nspkg.DB) bool {
 	reason := pkg.get_reason()
 	if config.deps && reason != .depend {
 		return false
@@ -39,7 +39,7 @@ fn pkg_matches_filter(pkg &alpm.Package, config ConfigSearch, sync_dbs []&alpm.D
 		}
 		if config.upgrades {
 			newer := sync_pkg or { return false }
-			if alpm.pkg_vercmp(pkg.get_version(), newer.get_version()) >= 0 {
+			if nspkg.pkg_vercmp(pkg.get_version(), newer.get_version()) >= 0 {
 				return false
 			}
 		}

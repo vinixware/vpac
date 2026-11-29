@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 import crypto.sha256
 import encoding.base64
 import os
@@ -138,7 +138,7 @@ fn test_file_sha256_read_failure() ! {
 
 // mtree_pkg installs one package in a temp local db with the given gzipped
 // mtree text, and returns the handle and the package libalpm loads for it
-fn mtree_pkg(tmp string, name string, mtree []u8) !(&alpm.Handle, &alpm.Package) {
+fn mtree_pkg(tmp string, name string, mtree []u8) !(&nspkg.Handle, &nspkg.Package) {
 	entry := os.join_path(tmp, 'db', 'local', '${name}-1.0-1')
 	os.mkdir_all(entry)!
 	os.mkdir_all(os.join_path(tmp, 'root'))!
@@ -148,7 +148,7 @@ fn mtree_pkg(tmp string, name string, mtree []u8) !(&alpm.Handle, &alpm.Package)
 	if mtree.len > 0 {
 		os.write_file_array(os.join_path(entry, 'mtree'), mtree)!
 	}
-	handle := alpm.initialize(os.join_path(tmp, 'root') + '/', os.join_path(tmp, 'db') + '/')!
+	handle := nspkg.initialize(os.join_path(tmp, 'root') + '/', os.join_path(tmp, 'db') + '/')!
 	pkg := handle.find_local_pkg(name) or { return error('${name} is not installed') }
 	return handle, pkg
 }

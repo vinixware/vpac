@@ -11,14 +11,65 @@ fn config_tmp(name string) !string {
 	return tmp
 }
 
+fn test_config_scheme_load_and_eval_share_bindings() ! {
+	tmp := config_tmp('scheme_load')!
+	defer {
+		reset_config()
+		os.rmdir_all(tmp) or { went_on('remove the test config', err) }
+	}
+	os.mkdir_all(os.join_path(tmp, 'parts'))!
+	os.write_file(os.join_path(tmp, 'parts', 'network.scm'), '(define parallel 6)\n(network #:parallel parallel)')!
+	cfg := os.join_path(tmp, 'config.scm')
+	os.write_file(cfg, '(load "parts/network.scm")\n(pkg #:hold (list "glibc" "pacman"))')!
+	load_config(cfg, ['(network #:parallel (+ parallel 1))'])!
+	assert parallel_downloads == 7
+	assert cfg_hold == ['glibc', 'pacman']
+}
+
+fn test_config_vile_assignments_and_repositories() ! {
+	tmp := config_tmp('vile')!
+	defer {
+		reset_config()
+		os.rmdir_all(tmp) or { went_on('remove the test config', err) }
+	}
+	cfg := os.join_path(tmp, 'config.vile')
+	os.write_file(os.join_path(tmp, 'mirrors.vile'), 'servers := ["https://example.org/repo"]')!
+	os.write_file(cfg, 'load("mirrors.vile")
+network-connections = 123
+network-disable-timeout = true
+options-color = "never"
+rank-parallel = network-connections
+repositories = list(sync-repo("core", servers, ["search"]), pkgbuild-repo("aur", "https://aur.example"))
+')!
+	load_config(cfg, ['network-connections = network-connections + 1'])!
+	assert parallel_downloads == 124 && rank_parallel == 123
+	assert cfg_disable_timeout && opt_color == 'never'
+	assert cfg_repos.map(it.name) == ['core', 'aur']
+	assert cfg_repos[0].servers == ['https://example.org/repo']
+	assert cfg_repos[0].usage == .search && cfg_repos[1].kind == 'pkgbuild'
+	assert rank_write_target('arch').ends_with('/arch.vile')
+	load_config(cfg, ['(network #:parallel 5)', 'network-connections = network-connections + 2'])!
+	assert parallel_downloads == 7
+	load_config(cfg, ['repositories = list(sync-repo("other", servers))'])!
+	assert cfg_repos.map(it.name) == ['other']
+	load_config(cfg, ['(repo #:name "extra" #:src "file:///extra")',
+		'repositories = append(repositories, list(sync-repo("other", servers)))'])!
+	assert cfg_repos.map(it.name) == ['core', 'aur', 'extra', 'other']
+	for bad in ['network-connections = 0', 'network-connetions = 8',
+		'repositories = list(sync-repo("local", servers))'] {
+		load_config(cfg, [bad]) or { continue }
+		assert false, 'accepted invalid setting: ${bad}'
+	}
+}
+
 fn test_config_options() ! {
 	tmp := config_tmp('options')!
 	defer { os.rmdir_all(tmp) or {} }
-	cfg := os.join_path(tmp, 'config.lip')
-	os.write_file(cfg, '(path :db "${tmp}/db/")\n' +
-		'(pkg :ignoregroup ["kde-applications"] :noupgrade ["etc/foo.conf"] :noextract ["usr/share/doc/*" "usr/share/man/*"])\n' +
-		'(path :syslog true)\n' + '(network :disable-timeout true :disable-sandbox true)\n' + r'(repo :name "core" :src ["https://example.org/$repo"] :usage ["sync" "Search"])' +
-		'\n' + r'(repo :name "extra" :src ["https://example.org/$repo"])' + '\n')!
+	cfg := os.join_path(tmp, 'config.scm')
+	os.write_file(cfg, '(path #:db "${tmp}/db/")\n' +
+		'(pkg #:ignoregroup #("kde-applications") #:noupgrade #("etc/foo.conf") #:noextract #("usr/share/doc/*" "usr/share/man/*"))\n' +
+		'(path #:syslog #t)\n' + '(network #:disable-timeout #t #:disable-sandbox #t)\n' + r'(repo #:name "core" #:src #("https://example.org/$repo") #:usage #("sync" "Search"))' +
+		'\n' + r'(repo #:name "extra" #:src #("https://example.org/$repo"))' + '\n')!
 	load_config(cfg, [])!
 
 	assert cfg_ignore_groups == ['kde-applications']
@@ -57,8 +108,8 @@ fn test_config_disable_sandbox_defaults_on() ! {
 		os.rmdir_all(tmp) or {}
 		reset_config()
 	}
-	cfg := os.join_path(tmp, 'config.lip')
-	os.write_file(cfg, '(network :parallel 2)\n')!
+	cfg := os.join_path(tmp, 'config.scm')
+	os.write_file(cfg, '(network #:parallel 2)\n')!
 	load_config(cfg, [])!
 	assert !cfg_disable_sandbox
 	ui := new_trans_ui()
@@ -67,7 +118,7 @@ fn test_config_disable_sandbox_defaults_on() ! {
 	assert !handle.option_get_disable_sandbox_filesystem()
 	assert !handle.option_get_disable_sandbox_syscalls()
 	// a false written out is the same as leaving it out
-	os.write_file(cfg, '(network :disable-sandbox false)\n')!
+	os.write_file(cfg, '(network #:disable-sandbox #f)\n')!
 	load_config(cfg, [])!
 	assert !cfg_disable_sandbox
 }
@@ -75,52 +126,52 @@ fn test_config_disable_sandbox_defaults_on() ! {
 fn test_config_rejects_bad_values() ! {
 	tmp := config_tmp('bad')!
 	defer { os.rmdir_all(tmp) or {} }
-	cfg := os.join_path(tmp, 'config.lip')
+	cfg := os.join_path(tmp, 'config.scm')
 	for form, says in {
-		'(repo :name "x" :usage ["sometimes"])':                                                  'takes sync, search, install, upgrade and all'
-		'(repo :name "x" :usage [])':                                                             'needs at least one'
-		'(network :disable-timeout "yes")':                                                       'must be true or false'
-		'(network :disable-sandbox "yes")':                                                       'must be true or false'
+		'(repo #:name "x" #:usage #("sometimes"))':                                                      'takes sync, search, install, upgrade and all'
+		'(repo #:name "x" #:usage #())':                                                                 'needs at least one'
+		'(network #:disable-timeout "yes")':                                                             'must be #t or #f'
+		'(network #:disable-sandbox "yes")':                                                             'must be #t or #f'
 		// an empty one verifies nothing, and a list of no protocols accepts
 		// no transfers; a repo that names no servers has nothing to fetch
-		'(network :siglevel [])':                                                                 'needs at least one of'
-		'(network :protocols [])':                                                                'needs at least one'
-		'(network :protocols ["ftp"])':                                                           'takes https and http'
-		'(network :protocols ["https" "HTTPS"])':                                                 'takes https and http'
-		'(pkg :arch "")':                                                                         'must be one plain word'
-		'(pkg :arch "x86 64")':                                                                   'must be one plain word'
-		'(pkg :arch " x86_64")':                                                                  'must be one plain word'
-		'(pkg :arch "a/b")':                                                                      'must be one plain word'
-		'(repo :name "local" :src ["http://x"])':                                                 'cannot be named local'
-		'(repo :name "x" :src ["http://x"]) (repo :name "x" :src ["http://y"])':                  'is defined twice'
-		'(repo :name "x" :src ["http://x"]) (repo :name "x" :type "pkgbuild" :src ["http://y"])': 'is defined twice'
-		'(mirrorlist :name "my os" :repo "core" :status "https://x")':                            'one plain word'
-		'(mirrorlist :name "os\t" :repo "core" :status "https://x")':                             'one plain word'
-		'(repo :name "x" :src [])':                                                               'needs at least one url'
-		'(repo :name "x" :src "")':                                                               'has an empty url in it'
-		'(repo :name "x" :type "sync")':                                                          'takes at least one :src'
-		'(options :root " ")':                                                                    'must not be empty'
-		'(options :colour "always")':                                                             'has no key :colour'
-		'(options :color "sometimes")':                                                           'takes auto, always or never'
-		'(options :noconfirm "yes")':                                                             'must be true or false'
-		'(options :suggest 2)':                                                                   'between 0 and 1'
-		'(options :sync-age -1)':                                                                 'at least 0'
-		'(search :fields ["nope"])':                                                              'unknown field'
-		'(search :thold "high")':                                                                 'must be a number'
-		'(rank :top 0)':                                                                          'at least 1'
-		'(pkgbuild :timeout 0)':                                                                  'at least 1'
-		'(color :nope "red")':                                                                    'has no role :nope'
-		'(progress :style "round")':                                                              'classic or block'
-		'(progress :fill "==")':                                                                  'must be one character'
-		'(progress :empty "")':                                                                   'must be one character'
-		'(spinner :frames "nope")':                                                               'not "nope"'
-		'(spinner :frames [])':                                                                   'at least one frame'
-		'(mirrorlist :name "x" :repo "core")':                                                    'one of :status and :list'
-		'(mirrorlist :name "x" :list "/m")':                                                      'needs a :repo'
-		'(mirrorlist :name "a/b" :list "/m" :repo "c")':                                          'one plain word'
-		'(mirrorlist :name "x" :status "/m" :repo "c")':                                          'http or https url'
-		'(rank :dir "mirrors")':                                                                  'absolute path'
-		'(color :name "pink")':                                                                   'not "pink"'
+		'(network #:siglevel #())':                                                                      'needs at least one of'
+		'(network #:protocols #())':                                                                     'needs at least one'
+		'(network #:protocols #("ftp"))':                                                                'takes https and http'
+		'(network #:protocols #("https" "HTTPS"))':                                                      'takes https and http'
+		'(pkg #:arch "")':                                                                               'must be one plain word'
+		'(pkg #:arch "x86 64")':                                                                         'must be one plain word'
+		'(pkg #:arch " x86_64")':                                                                        'must be one plain word'
+		'(pkg #:arch "a/b")':                                                                            'must be one plain word'
+		'(repo #:name "local" #:src #("http://x"))':                                                     'cannot be named local'
+		'(repo #:name "x" #:src #("http://x")) (repo #:name "x" #:src #("http://y"))':                   'is defined twice'
+		'(repo #:name "x" #:src #("http://x")) (repo #:name "x" #:type "pkgbuild" #:src #("http://y"))': 'is defined twice'
+		'(mirrorlist #:name "my os" #:repo "core" #:status "https://x")':                                'one plain word'
+		'(mirrorlist #:name "os\t" #:repo "core" #:status "https://x")':                                 'one plain word'
+		'(repo #:name "x" #:src #())':                                                                   'needs at least one url'
+		'(repo #:name "x" #:src "")':                                                                    'has an empty url in it'
+		'(repo #:name "x" #:type "sync")':                                                               'takes at least one #:src'
+		'(options #:root " ")':                                                                          'must not be empty'
+		'(options #:colour "always")':                                                                   'has no key #:colour'
+		'(options #:color "sometimes")':                                                                 'takes auto, always or never'
+		'(options #:noconfirm "yes")':                                                                   'must be #t or #f'
+		'(options #:suggest 2)':                                                                         'between 0 and 1'
+		'(options #:sync-age -1)':                                                                       'at least 0'
+		'(search #:fields #("nope"))':                                                                   'unknown field'
+		'(search #:thold "high")':                                                                       'must be a number'
+		'(rank #:top 0)':                                                                                'at least 1'
+		'(pkgbuild #:timeout 0)':                                                                        'at least 1'
+		'(color #:nope "red")':                                                                          'has no role #:nope'
+		'(progress #:style "round")':                                                                    'classic or block'
+		'(progress #:fill "==")':                                                                        'must be one character'
+		'(progress #:empty "")':                                                                         'must be one character'
+		'(spinner #:frames "nope")':                                                                     'not "nope"'
+		'(spinner #:frames #())':                                                                        'at least one frame'
+		'(mirrorlist #:name "x" #:repo "core")':                                                         'one of #:status and #:list'
+		'(mirrorlist #:name "x" #:list "/m")':                                                           'needs a #:repo'
+		'(mirrorlist #:name "a/b" #:list "/m" #:repo "c")':                                              'one plain word'
+		'(mirrorlist #:name "x" #:status "/m" #:repo "c")':                                              'http or https url'
+		'(rank #:dir "mirrors")':                                                                        'absolute path'
+		'(color #:name "pink")':                                                                         'not "pink"'
 	} {
 		os.write_file(cfg, form + '\n')!
 		if _ := load_config(cfg, []) {
@@ -130,7 +181,7 @@ fn test_config_rejects_bad_values() ! {
 		}
 	}
 	// a list may be a single string, as everywhere in the config
-	os.write_file(cfg, '(pkg :noupgrade "etc/foo.conf")\n')!
+	os.write_file(cfg, '(pkg #:noupgrade "etc/foo.conf")\n')!
 	load_config(cfg, [])!
 	assert cfg_noupgrade == ['etc/foo.conf']
 }
@@ -141,9 +192,9 @@ fn test_config_rejects_bad_values() ! {
 fn test_config_resets_between_loads() ! {
 	tmp := config_tmp('reset')!
 	defer { os.rmdir_all(tmp) or {} }
-	cfg := os.join_path(tmp, 'config.lip')
-	os.write_file(cfg, '(repo :name "one" :src ["https://one.example/$repo"])\n
-(network :parallel 5 :siglevel ["package" "database"])\n(pkg :hold ["glibc"] :ignore ["flatpak"])\n(options :root "doas -n")\n')!
+	cfg := os.join_path(tmp, 'config.scm')
+	os.write_file(cfg, '(repo #:name "one" #:src #("https://one.example/$repo"))\n
+(network #:parallel 5 #:siglevel #("package" "database"))\n(pkg #:hold #("glibc") #:ignore #("flatpak"))\n(options #:root "doas -n")\n')!
 	load_config(cfg, [])!
 	assert root_provider == 'doas -n'
 	assert cfg_repos.map(it.name) == ['one']
@@ -153,7 +204,7 @@ fn test_config_resets_between_loads() ! {
 	assert cfg_ignore == ['flatpak']
 	assert cfg_disable_timeout == false
 
-	os.write_file(cfg, '(repo :name "two" :src "https://two.example/$repo")\n')!
+	os.write_file(cfg, '(repo #:name "two" #:src "https://two.example/$repo")\n')!
 	load_config(cfg, [])!
 	assert cfg_repos.map(it.name) == ['two']
 	assert cfg_repos.len == 1
@@ -182,24 +233,24 @@ fn test_check_hold() {
 }
 
 // the keyring dir defaults to pacman's GPGDir, so a config that names no
-// :gpg checks signatures against the system keyring, not root's ~/.gnupg;
+// #:gpg checks signatures against the system keyring, not root's ~/.gnupg;
 // a named one overrides it for its load only
 fn test_config_gpgdir_default() ! {
 	tmp := config_tmp('gpgdir')!
 	defer { os.rmdir_all(tmp) or {} }
-	cfg := os.join_path(tmp, 'config.lip')
+	cfg := os.join_path(tmp, 'config.scm')
 	saved := cfg_gpgdir
 	defer { cfg_gpgdir = saved }
 
-	os.write_file(cfg, '(network :parallel 2)\n')!
+	os.write_file(cfg, '(network #:parallel 2)\n')!
 	load_config(cfg, [])!
 	assert cfg_gpgdir == '/etc/pacman.d/gnupg/'
 
-	os.write_file(cfg, '(path :gpg "${tmp}/keys")\n')!
+	os.write_file(cfg, '(path #:gpg "${tmp}/keys")\n')!
 	load_config(cfg, [])!
 	assert cfg_gpgdir == '${tmp}/keys/'
 
-	os.write_file(cfg, '(network :parallel 2)\n')!
+	os.write_file(cfg, '(network #:parallel 2)\n')!
 	load_config(cfg, [])!
 	assert cfg_gpgdir == '/etc/pacman.d/gnupg/'
 }
@@ -233,8 +284,8 @@ fn test_config_options_set_mode_flags() ! {
 		os.rmdir_all(tmp) or {}
 		reset_config()
 	}
-	cfg := os.join_path(tmp, 'config.lip')
-	os.write_file(cfg, '(options :noconfirm true :needed true :nopkgbuildconfirm true :no-upgrade-deps true :color "never")\n')!
+	cfg := os.join_path(tmp, 'config.scm')
+	os.write_file(cfg, '(options #:noconfirm #t #:needed #t #:nopkgbuildconfirm #t #:no-upgrade-deps #t #:color "never")\n')!
 	load_config(cfg, [])!
 	assert opt_color == 'never'
 	install_mode := parse_mode(['vpac', 'i', 'foo'])!
@@ -251,7 +302,7 @@ fn test_config_options_set_mode_flags() ! {
 	} else {
 		assert false
 	}
-	load_config(cfg, ['(options :noconfirm false)'])!
+	load_config(cfg, ['(options #:noconfirm #f)'])!
 	again := parse_mode(['vpac', 'i', 'foo'])!
 	if again is ConfigInstall {
 		assert !again.noconfirm && again.needed
@@ -271,12 +322,12 @@ fn test_config_tunables() ! {
 		color_flag = old_color
 		reset_config()
 	}
-	cfg := os.join_path(tmp, 'config.lip')
-	os.write_file(cfg, '(options :sync-age 0 :suggest 0.5 :fuzzy true)\n' +
-		'(search :fields ["name" "version"] :thold 0.7)\n' +
-		'(rank :top 3 :candidates 12 :retest 0 :completion 0.9 :max-delay 3600)\n' +
-		'(pkgbuild :timeout 30)\n(clean :keep 2)\n(tree :depth 4)\n' +
-		'(color :version "cyan" :warning ["bold" "magenta"] :name "none")\n')!
+	cfg := os.join_path(tmp, 'config.scm')
+	os.write_file(cfg, '(options #:sync-age 0 #:suggest 0.5 #:fuzzy #t)\n' +
+		'(search #:fields #("name" "version") #:thold 0.7)\n' +
+		'(rank #:top 3 #:candidates 12 #:retest 0 #:completion 0.9 #:max-delay 3600)\n' +
+		'(pkgbuild #:timeout 30)\n(clean #:keep 2)\n(tree #:depth 4)\n' +
+		'(color #:version "cyan" #:warning #("bold" "magenta") #:name "none")\n')!
 	load_config(cfg, [])!
 	assert sync_max_age == 0
 	assert suggest_thold == 0.5
@@ -327,7 +378,7 @@ fn test_config_tunables() ! {
 	assert name_style('n') == 'n'
 	assert warning('w').starts_with('\x1b[')
 
-	os.write_file(cfg, '(path :db "${tmp}/db/")\n')!
+	os.write_file(cfg, '(path #:db "${tmp}/db/")\n')!
 	load_config(cfg, [])!
 	assert sync_max_age == 24 * 60 * 60
 	assert cfg_search_fields == search_default_fields
@@ -346,12 +397,12 @@ fn test_config_display_and_mirrorlists() ! {
 	}
 	list := os.join_path(tmp, 'mirrorlist')
 	os.write_file(list, 'Server = https://one.example/\$repo/os/\$arch\n# a comment\nServer = https://two.example/\$repo/os/\$arch\n')!
-	cfg := os.join_path(tmp, 'config.lip')
-	os.write_file(cfg, '(progress :style "classic" :start "|" :end "|" :fill "#" :head "" :empty "." :length 12 :percent false :eta false :elapsed true :rate false :delay 100)\n' +
-		'(spinner :frames ["a" "b"] :interval 200 :done "ok" :elapsed true)\n' +
-		'(mirrorlist :name "myos" :list "${list}" :repo "main")\n' +
-		'(mirrorlist :name "arch" :status "https://example.org/status.json" :repo "core")\n' +
-		'(rank :dir "${tmp}/ranked/")\n')!
+	cfg := os.join_path(tmp, 'config.scm')
+	os.write_file(cfg, '(progress #:style "classic" #:start "|" #:end "|" #:fill "#" #:head "" #:empty "." #:length 12 #:percent #f #:eta #f #:elapsed #t #:rate #f #:delay 100)\n' +
+		'(spinner #:frames #("a" "b") #:interval 200 #:done "ok" #:elapsed #t)\n' +
+		'(mirrorlist #:name "myos" #:list "${list}" #:repo "main")\n' +
+		'(mirrorlist #:name "arch" #:status "https://example.org/status.json" #:repo "core")\n' +
+		'(rank #:dir "${tmp}/ranked/")\n')!
 	load_config(cfg, [])!
 
 	bar := bar_opts(text: 'x', show_rate: true)
@@ -374,15 +425,15 @@ fn test_config_display_and_mirrorlists() ! {
 	assert 'artix' in rank_oses
 	mirrors := fetch_mirrorlist(rank_oses['myos'])!
 	assert mirrors.len == 2, mirrors.str()
-	assert rank_write_target('myos') == '${tmp}/ranked/myos.lip'
+	assert rank_write_target('myos') == '${tmp}/ranked/myos.scm'
 
-	os.write_file(cfg, '(spinner :frames "line")\n(progress :style "block")\n')!
+	os.write_file(cfg, '(spinner #:frames "line")\n(progress #:style "block")\n')!
 	load_config(cfg, [])!
 	assert cfg_progress.frames == progress.spinner_line()
 	assert bar_opts(text: 'x').style is progress.BlockStyle
 	assert bar_opts(text: 'x').length == 30
 	assert 'myos' !in rank_oses
-	assert rank_write_target('arch') == '/etc/vpac.d/mirrors/arch.lip'
+	assert rank_write_target('arch') == '/etc/vpac.d/mirrors/arch.scm'
 }
 
 // an option the config turns off holds no entry: only what is on is kept,
@@ -393,20 +444,20 @@ fn test_config_options_hold_only_what_is_on() ! {
 		os.rmdir_all(tmp) or {}
 		reset_config()
 	}
-	cfg := os.join_path(tmp, 'config.lip')
-	os.write_file(cfg, '(options :noconfirm false :needed true)\n')!
+	cfg := os.join_path(tmp, 'config.scm')
+	os.write_file(cfg, '(options #:noconfirm #f #:needed #t)\n')!
 	load_config(cfg, [])!
 	assert 'noconfirm' !in opt_flags
 	assert opt_flags == {
 		'needed': true
 	}
 	// a later form, as an --eval is, turns it off again and leaves nothing
-	load_config(cfg, ['(options :needed false)'])!
+	load_config(cfg, ['(options #:needed #f)'])!
 	assert opt_flags.len == 0
 	mode := parse_mode(['vpac', 'i', 'foo'])! as ConfigInstall
 	assert !mode.needed && !mode.noconfirm
 	// the key of the flag nothing read is gone with the flag
-	for form in ['(options :upgrade-deps true)', '(options :verbose "yes")'] {
+	for form in ['(options #:upgrade-deps #t)', '(options #:verbose "yes")'] {
 		os.write_file(cfg, form + '\n')!
 		if _ := load_config(cfg, []) {
 			assert false, '${form} was accepted'
@@ -414,7 +465,7 @@ fn test_config_options_hold_only_what_is_on() ! {
 	}
 }
 
-// options :verbose turns the verbose log on for every run, and a load that
+// options #:verbose turns the verbose log on for every run, and a load that
 // does not name it turns it off again: it is the config's, reset with it
 fn test_config_verbose_is_reset_with_the_config() ! {
 	tmp := config_tmp('verbose')!
@@ -425,14 +476,14 @@ fn test_config_verbose_is_reset_with_the_config() ! {
 		reset_config()
 	}
 	verbose_flag = false
-	cfg := os.join_path(tmp, 'config.lip')
-	os.write_file(cfg, '(options :verbose true)\n')!
+	cfg := os.join_path(tmp, 'config.scm')
+	os.write_file(cfg, '(options #:verbose #t)\n')!
 	load_config(cfg, [])!
 	assert cfg_verbose && verbose_on()
 	// an --eval after the file takes it back for a run
-	load_config(cfg, ['(options :verbose false)'])!
+	load_config(cfg, ['(options #:verbose #f)'])!
 	assert !cfg_verbose && !verbose_on()
-	os.write_file(cfg, '(options :color "never")\n')!
+	os.write_file(cfg, '(options #:color "never")\n')!
 	load_config(cfg, [])!
 	assert !cfg_verbose
 	// the command line's flag is not the config's to reset

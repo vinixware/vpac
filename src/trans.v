@@ -1,7 +1,7 @@
 @[has_globals]
 module main
 
-import alpm
+import nspkg
 import os
 import sync.stdatomic
 import v.profiler
@@ -17,7 +17,7 @@ const txn_locked = i64(1)
 const txn_unlocked = i64(2)
 
 // interrupt_handle is the handle a transaction runs on, published for the
-// signal handler (as its address) from before alpm takes the db lock
+// signal handler (as its address) from before nspkg takes the db lock
 // until after it let go of it. the handler calls its async unlock, which
 // removes the lock only while this handle holds it (its lockfd), as pacman's
 // soft_interrupt_handler does: there is no moment where the lock is taken
@@ -43,14 +43,14 @@ fn split_list(values []string) []string {
 // dep_check_flag is pacman's -d: once (or --nodeps) skips the version checks
 // of the dependencies, twice (-dd, or --nodeps with -d) skips the
 // dependency checks altogether
-fn dep_check_flag(nodeps bool, level int) alpm.TransFlag {
+fn dep_check_flag(nodeps bool, level int) nspkg.TransFlag {
 	n := level + if nodeps { 1 } else { 0 }
 	return if n >= 2 {
-		alpm.TransFlag.no_deps
+		nspkg.TransFlag.no_deps
 	} else if n == 1 {
-		alpm.TransFlag.no_depversion
+		nspkg.TransFlag.no_depversion
 	} else {
-		alpm.trans_flag_0
+		nspkg.trans_flag_0
 	}
 }
 
@@ -64,7 +64,7 @@ struct TransOptions {
 	assume_installed []string
 }
 
-fn (o TransOptions) apply(handle &alpm.Handle) ! {
+fn (o TransOptions) apply(handle &nspkg.Handle) ! {
 	for glob in split_list(o.overwrite) {
 		handle.option_add_overwrite_file(glob)!
 	}
@@ -77,7 +77,7 @@ fn (o TransOptions) apply(handle &alpm.Handle) ! {
 	for spec in split_list(o.assume_installed) {
 		// libalpm parses any text into a dependency, '=1' into one with no
 		// name, which would assume nothing: a spec names its package
-		dep := alpm.dep_from_string(spec)
+		dep := nspkg.dep_from_string(spec)
 		if dep == unsafe { nil } || dep.get_name() == '' {
 			if dep != unsafe { nil } {
 				dep.free()
@@ -95,7 +95,7 @@ fn (o TransOptions) apply(handle &alpm.Handle) ! {
 
 // trans_begin initializes a transaction. pair it with
 // `defer { trans_cleanup(handle) }` so every exit path releases it
-fn trans_begin(handle &alpm.Handle, flags alpm.TransFlag) ! {
+fn trans_begin(handle &nspkg.Handle, flags nspkg.TransFlag) ! {
 	// published first: trans_init takes the lock, and a signal right after
 	// it must find the handle that holds it
 	publish_for_interrupt(handle)
@@ -108,7 +108,7 @@ fn trans_begin(handle &alpm.Handle, flags alpm.TransFlag) ! {
 }
 
 // publish_for_interrupt makes handle the one the signal handler unlocks
-fn publish_for_interrupt(handle &alpm.Handle) {
+fn publish_for_interrupt(handle &nspkg.Handle) {
 	mut published := interrupt_handle
 	published.store(u64(voidptr(handle)))
 }
@@ -124,11 +124,11 @@ fn withdraw_from_interrupt() {
 // pacman's --print does: no db lock, so it needs no root and never waits on
 // a running transaction, and no conflict checks, so a preview lists the
 // packages even when a conflict question would come up
-fn print_flags(print_only bool) alpm.TransFlag {
+fn print_flags(print_only bool) nspkg.TransFlag {
 	return if print_only {
-		alpm.TransFlag.nolock | .no_conflicts
+		nspkg.TransFlag.nolock | .no_conflicts
 	} else {
-		alpm.trans_flag_0
+		nspkg.trans_flag_0
 	}
 }
 
@@ -137,7 +137,7 @@ fn print_flags(print_only bool) alpm.TransFlag {
 // a release that does not go through is said (the lock and the transaction
 // state would hang behind it); it still counts as closed, or the defers of
 // a rollback would try again
-fn trans_cleanup(handle &alpm.Handle) {
+fn trans_cleanup(handle &nspkg.Handle) {
 	mut open := txn_open
 	if open.load() != 0 {
 		handle.trans_release() or {
@@ -152,7 +152,7 @@ fn trans_cleanup(handle &alpm.Handle) {
 // its problems are, as pacman's sync_prepare_execute tells them apart: a
 // missing or broken dependency, a conflict between two packages, a package
 // of the wrong architecture, and anything else under libalpm's own text
-fn prepare_problem_lines(kind alpm.Errno, problems []alpm.DepProblem) []string {
+fn prepare_problem_lines(kind nspkg.Errno, problems []nspkg.DepProblem) []string {
 	mut lines := []string{}
 	match kind {
 		.unsatisfied_deps {
@@ -195,21 +195,21 @@ fn prepare_problem_lines(kind alpm.Errno, problems []alpm.DepProblem) []string {
 
 // trans_prepare_checked prepares a transaction. when packages would break it,
 // the error lists each problem the way pacman does
-fn trans_prepare_checked(handle &alpm.Handle) ! {
+fn trans_prepare_checked(handle &nspkg.Handle) ! {
 	problems, failure := handle.trans_prepare_problems()
 	if err := failure {
 		if problems.len == 0 {
 			return err
 		}
 		// copying conflict package names can reset the handle's mutable errno.
-		kind := unsafe { alpm.Errno(err.code()) }
+		kind := unsafe { nspkg.Errno(err.code()) }
 		return error_with_code(prepare_problem_lines(kind, problems).join('\n'), err.code())
 	}
 }
 
 // runs the commit phase of a prepared transaction. the transaction must
 // already have been begun and prepared.
-fn trans_commit(handle &alpm.Handle) ! {
+fn trans_commit(handle &nspkg.Handle) ! {
 	handle.trans_commit()!
 	trans_cleanup(handle)
 }
@@ -224,7 +224,7 @@ fn on_interrupt(sig os.Signal) {
 	mut published := interrupt_handle
 	h := published.load()
 	if h != 0 {
-		handle := unsafe { &alpm.Handle(voidptr(h)) }
+		handle := unsafe { &nspkg.Handle(voidptr(h)) }
 		handle.unlock_async()
 	}
 	C._exit(128 + int(sig))
@@ -248,7 +248,7 @@ enum TransAction {
 
 // trans_listing collects what a prepared transaction does: every package,
 // with the installed version an install or upgrade replaces, and the sizes
-fn trans_listing(handle &alpm.Handle, pkgs []&alpm.Package, action TransAction) TransactionEvent {
+fn trans_listing(handle &nspkg.Handle, pkgs []&nspkg.Package, action TransAction) TransactionEvent {
 	mut out := []TransPkg{}
 	mut download := i64(0)
 	mut install_size := i64(0)
@@ -314,7 +314,7 @@ fn print_trans_listing(t TransactionEvent) {
 // trans_confirm lists a prepared transaction and asks 'proceed? [Y/n]',
 // where enter is yes, as pacman's 'Proceed with installation?'. a frontend
 // gets the listing as a transaction event before the question
-fn trans_confirm(mut ui TransUI, handle &alpm.Handle, pkgs []&alpm.Package, action TransAction) bool {
+fn trans_confirm(mut ui TransUI, handle &nspkg.Handle, pkgs []&nspkg.Package, action TransAction) bool {
 	ui.pause()
 	listing := trans_listing(handle, pkgs, action)
 	if ipc_on() {

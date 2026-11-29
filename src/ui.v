@@ -1,14 +1,14 @@
 @[has_globals]
 module main
 
-import alpm
+import nspkg
 import sync
 import time
 import x.progress
 
 // ALPM_LOG_ERROR: the one level the log callback tells apart, the other one
 // it passes being a warning
-const alpm_log_error = 1
+const nspkg_log_error = 1
 
 // ProgressCfg is how the live display draws, the config's (progress ...) and
 // (spinner ...) forms. style is the bar graphic, 'classic' or 'block', and
@@ -33,7 +33,7 @@ mut:
 
 __global cfg_progress = ProgressCfg{}
 
-// spinner_sets are the frame sets (spinner :frames) knows by name
+// spinner_sets are the frame sets (spinner #:frames) knows by name
 const spinner_sets = ['dots', 'braille', 'line', 'arrows', 'circle', 'quarters', 'grow', 'bounce',
 	'pulse', 'ellipsis', 'earth', 'moon']
 
@@ -118,9 +118,9 @@ fn spinner_opts(o progress.SpinnerOptions) progress.SpinnerOptions {
 
 // TransUI is a command's user interface: the shared progress display (one
 // MultiBar that holds spinners for the command phases, download bars fed by
-// alpm's dlcb and transaction phase bars fed by alpm's progresscb) and the
+// nspkg's dlcb and transaction phase bars fed by nspkg's progresscb) and the
 // prompter every question goes through, libalpm's own included. It is passed
-// to alpm as the callback context. under --ui ipc there is no MultiBar: the
+// to nspkg as the callback context. under --ui ipc there is no MultiBar: the
 // same calls send events (Phase, Meter, the callbacks)
 // every ui-bearing function spells its ui `mut ui TransUI`, the way it does
 // for the _locked helpers: TransUI is @[heap], and a mut value parameter of
@@ -131,12 +131,8 @@ fn spinner_opts(o progress.SpinnerOptions) progress.SpinnerOptions {
 struct TransUI {
 mut:
 	mb &progress.MultiBar = unsafe { nil }
-	// mu guards the fields below against libalpm's download callbacks: with
-	// parallel downloads on, dlcb arrives on several threads at once, and
-	// progresscb may join it. every method here takes mu before it touches
-	// state other callbacks or threads can see, and the _locked helpers
-	// below it are reached only with the mutex held. the bars and the
-	// multibar are drawn thread-safely by x.progress itself
+	// nspkg delivers download events on the calling thread. mu guards the
+	// display state shared with the UI; _locked helpers run with it held.
 	mu    &sync.Mutex = sync.new_mutex()
 	dbars map[string]&progress.Bar
 	pbar  &progress.Bar = unsafe { nil }
@@ -194,7 +190,7 @@ fn new_trans_ui(o TransUIOptions) &TransUI {
 }
 
 // group returns the live MultiBar, starting a new one if the previous one was
-// paused for a prompt. the alpm callbacks reach the display through this
+// paused for a prompt. the nspkg callbacks reach the display through this
 // struct, so they always draw on the current MultiBar
 fn (mut ui TransUI) group() &progress.MultiBar {
 	ui.mu.lock()
@@ -438,7 +434,7 @@ fn (mut ui TransUI) warn(text string) {
 
 // show_packages lists packages under a heading, the way a transaction shows
 // the ones it removes or skips: name and version
-fn (mut ui TransUI) show_packages(title string, pkgs []&alpm.Package) {
+fn (mut ui TransUI) show_packages(title string, pkgs []&nspkg.Package) {
 	if ipc_on() {
 		emit(PackagesEvent{
 			title:    title.trim_right(':')
@@ -480,8 +476,6 @@ fn (mut ui TransUI) download_text_locked(name string) string {
 
 // download_bar returns the display bar of one download, created on the file's
 // first event, when its size is known; the shown group starts with it
-// libalpm runs its dlcb on the parallel download threads, so the shared
-// state is reached with the ui's mutex, and never the drawing itself
 fn (mut ui TransUI) download_bar(name string, total i64, on_end string, show_rate bool) &progress.Bar {
 	ui.mu.lock()
 	defer { ui.mu.unlock() }
@@ -500,7 +494,7 @@ fn (mut ui TransUI) download_bar(name string, total i64, on_end string, show_rat
 	return bar
 }
 
-fn cb_download(ctx voidptr, filename &u8, event alpm.DownloadEventType, data voidptr) {
+fn cb_download(ctx voidptr, filename &u8, event nspkg.DownloadEventType, data voidptr) {
 	mut ui := &TransUI(ctx)
 	name := safe_vstring(filename)
 	if ipc_on() {
@@ -513,10 +507,7 @@ fn cb_download(ctx voidptr, filename &u8, event alpm.DownloadEventType, data voi
 			// download size is known
 		}
 		.progress {
-			p := unsafe { &alpm.DownloadEventProgress(data) }
-			// libalpm runs this callback on its parallel download threads:
-			// the shared display state is reached through the ui's mutex, the
-			// drawing itself is x.progress's to keep thread-safe
+			p := unsafe { &nspkg.DownloadEventProgress(data) }
 			bar := ui.download_bar(name, p.total, '', true)
 			bar.set(p.downloaded)
 		}
@@ -524,13 +515,13 @@ fn cb_download(ctx voidptr, filename &u8, event alpm.DownloadEventType, data voi
 			// libalpm moves on to the next mirror: a download that starts over
 			// starts its bar over, as pacman's dload_retry_event does, and one
 			// that resumes keeps its place
-			r := unsafe { &alpm.DownloadEventRetry(data) }
+			r := unsafe { &nspkg.DownloadEventRetry(data) }
 			if r.resume == 0 {
 				ui.restart_download_bar(name)
 			}
 		}
 		.completed {
-			c := unsafe { &alpm.DownloadEventCompleted(data) }
+			c := unsafe { &nspkg.DownloadEventCompleted(data) }
 			// libalpm's result: 1 means the local copy met the time condition
 			// and nothing was fetched, 0 a finished download, -1 an error. a
 			// download can finish before its first progress event, so the bar
@@ -562,7 +553,7 @@ fn (mut ui TransUI) download_ended(name string, failed bool) {
 	ui.dfails.delete(name)
 	ui.mu.unlock()
 	if held != '' && failed {
-		ui.alpm_said(true, held)
+		ui.nspkg_said(true, held)
 	}
 }
 
@@ -586,14 +577,11 @@ fn download_due(last ?DownloadSent, percent int, now i64) bool {
 }
 
 // ipc_download reports a download as events: as its percent moves or a beat
-// passes, once more when libalpm retries it from the next mirror, and once
-// when it is done. the dlcb arrives on libalpm's parallel download threads,
-// so the dedupe table is reached with the ui's mutex, and the event goes out
-// once the lock is gone
-fn ipc_download(mut ui TransUI, name string, event alpm.DownloadEventType, data voidptr) {
+// passes, when nspkg retries on the next mirror, and when the download ends
+fn ipc_download(mut ui TransUI, name string, event nspkg.DownloadEventType, data voidptr) {
 	match event {
 		.progress {
-			p := unsafe { &alpm.DownloadEventProgress(data) }
+			p := unsafe { &nspkg.DownloadEventProgress(data) }
 			pct := if p.total > 0 { int(p.downloaded * 100 / p.total) } else { 0 }
 			now := time.sys_mono_now()
 			ui.mu.lock()
@@ -613,7 +601,7 @@ fn ipc_download(mut ui TransUI, name string, event alpm.DownloadEventType, data 
 			})
 		}
 		.retry {
-			r := unsafe { &alpm.DownloadEventRetry(data) }
+			r := unsafe { &nspkg.DownloadEventRetry(data) }
 			// what was reported is history: the next progress goes out
 			ui.mu.lock()
 			ui.dlast.delete(name)
@@ -625,7 +613,7 @@ fn ipc_download(mut ui TransUI, name string, event alpm.DownloadEventType, data 
 			})
 		}
 		.completed {
-			c := unsafe { &alpm.DownloadEventCompleted(data) }
+			c := unsafe { &nspkg.DownloadEventCompleted(data) }
 			// the error goes out before the completed event, the order a
 			// frontend reads a failure in
 			ui.download_ended(name, c.result == -1)
@@ -641,7 +629,7 @@ fn ipc_download(mut ui TransUI, name string, event alpm.DownloadEventType, data 
 	}
 }
 
-fn progress_verb(kind alpm.Progress) string {
+fn progress_verb(kind nspkg.Progress) string {
 	return match kind {
 		.add_start { 'installing' }
 		.upgrade_start { 'upgrading' }
@@ -656,7 +644,7 @@ fn progress_verb(kind alpm.Progress) string {
 	}
 }
 
-fn cb_progress(ctx voidptr, kind alpm.Progress, pkgname &u8, percent i32, howmany uint, current uint) {
+fn cb_progress(ctx voidptr, kind nspkg.Progress, pkgname &u8, percent i32, howmany uint, current uint) {
 	mut ui := &TransUI(ctx)
 	verb := progress_verb(kind)
 	name := safe_vstring(pkgname)
@@ -725,7 +713,7 @@ fn cb_progress(ctx voidptr, kind alpm.Progress, pkgname &u8, percent i32, howman
 // paused first so it cannot draw over the listings, and every question goes
 // through the ui's prompter, whose --noconfirm prints each one and takes its
 // default. all of it follows pacman's cb_question in src/pacman/callback.c
-fn cb_question(ctx voidptr, q &alpm.Question) {
+fn cb_question(ctx voidptr, q &nspkg.Question) {
 	mut ui := &TransUI(ctx)
 	kind := unsafe { q.type_ }
 	// --print lists the transaction and asks nothing: an ignored package and
@@ -799,14 +787,14 @@ fn cb_question(ctx voidptr, q &alpm.Question) {
 }
 
 // provider_choice is a provider as a frontend's choice: repo/name version
-fn provider_choice(pkg &alpm.Package) string {
+fn provider_choice(pkg &nspkg.Package) string {
 	repo := if db := pkg.get_db() { db.get_name() + '/' } else { '' }
 	return '${repo}${pkg.get_name()} ${pkg.get_version()}'
 }
 
 // provider_rows are the providers numbered for the terminal's listing, the
 // number the choose question asks for
-fn provider_rows(providers []&alpm.Package) []Row {
+fn provider_rows(providers []&nspkg.Package) []Row {
 	mut rows := []Row{}
 	for i, pkg in providers {
 		styled := if db := pkg.get_db() { source_style(db.get_name()) + '/' } else { '' }
@@ -815,16 +803,16 @@ fn provider_rows(providers []&alpm.Package) []Row {
 	return rows
 }
 
-fn cb_log_line(ctx voidptr, level alpm.LogLevel, text &u8) {
+fn cb_log_line(ctx voidptr, level nspkg.LogLevel, text &u8) {
 	if !level.has(.error) && !level.has(.warning) { return }
-	alpm_log_line(ctx, int(level), unsafe { &char(text) })
+	nspkg_log_line(ctx, int(level), unsafe { &char(text) })
 }
 
-// alpm formats each error and warning, and it is said to the user as
+// nspkg formats each error and warning, and it is said to the user as
 // pacman's cb_log says it. vpac's own dependency walks (ui.walking) look
 // things up the transaction's prepare looks up again; what they would say
 // is said then, once
-fn alpm_log_line(ctx voidptr, level int, text &char) {
+fn nspkg_log_line(ctx voidptr, level int, text &char) {
 	if ctx == unsafe { nil } || text == unsafe { nil } {
 		return
 	}
@@ -840,20 +828,20 @@ fn alpm_log_line(ctx voidptr, level int, text &char) {
 	// knows a later mirror serves the file: without --verbose it is held
 	// until the download ends, and said as an error only when no mirror
 	// served it (download_ended)
-	if level == alpm_log_error && msg.starts_with("failed retrieving file '") && !verbose_on() {
+	if level == nspkg_log_error && msg.starts_with("failed retrieving file '") && !verbose_on() {
 		file := msg.all_after("failed retrieving file '").all_before("'")
 		ui.mu.lock()
 		ui.dfails[file] = msg
 		ui.mu.unlock()
 		return
 	}
-	ui.alpm_said(level == alpm_log_error, msg)
+	ui.nspkg_said(level == nspkg_log_error, msg)
 }
 
-// alpm_said is a line libalpm logged: printed above any live bars (which
+// nspkg_said is a line libalpm logged: printed above any live bars (which
 // hold it while they draw, as pacman buffers during progress), or a message
 // event a frontend reads as a warning, an error flagged as one
-fn (mut ui TransUI) alpm_said(is_error bool, text string) {
+fn (mut ui TransUI) nspkg_said(is_error bool, text string) {
 	if ipc_on() {
 		emit(MessageEvent{
 			text:    text
@@ -875,9 +863,9 @@ fn (mut ui TransUI) alpm_said(is_error bool, text string) {
 // set_answer writes a question's answer. every question struct keeps its
 // answer right after the type, which is what libalpm's alpm_question_any_t
 // exposes
-fn set_answer(q &alpm.Question, answer i32) {
+fn set_answer(q &nspkg.Question, answer i32) {
 	unsafe {
-		mut any := &alpm.QuestionAny(q)
+		mut any := &nspkg.QuestionAny(q)
 		any.answer = answer
 	}
 }
@@ -886,11 +874,11 @@ fn flag_answer(yes bool) i32 {
 	return if yes { 1 } else { 0 }
 }
 
-// init_handle initializes alpm and attaches the progress display callbacks
+// init_handle initializes nspkg and attaches the progress display callbacks
 // and the configured parallel download count
-fn init_handle(ui &TransUI) !&alpm.Handle {
-	handle := alpm.initialize(root_path, db_path) or {
-		return error_with_code('failed to initialize alpm: ${err.msg()}', err.code())
+fn init_handle(ui &TransUI) !&nspkg.Handle {
+	handle := nspkg.initialize(root_path, db_path) or {
+		return error_with_code('failed to initialize nspkg: ${err.msg()}', err.code())
 	}
 	handle.option_set_dlcb(cb_download, voidptr(ui))!
 	handle.option_set_progresscb(cb_progress, voidptr(ui))!
@@ -956,9 +944,7 @@ fn init_handle(ui &TransUI) !&alpm.Handle {
 			return error('problem setting the download user "${download_user}" (user does not exist)')
 		}
 	}
-	// pacman's DisableSandboxFilesystem and DisableSandboxSyscalls: the
-	// downloader and the extraction run without either part of libalpm's
-	// sandbox. the installed libalpm has these two, not a whole-sandbox switch
+	// vpac maps its download sandbox switch to both nspkg restrictions.
 	if cfg_disable_sandbox {
 		handle.option_set_disable_sandbox_filesystem(1)!
 		handle.option_set_disable_sandbox_syscalls(1)!

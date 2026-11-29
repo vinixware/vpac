@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 
 fn test_is_url() {
 	for url in ['https://example.org/foo-1-1-any.pkg.tar.zst', 'http://x/y', 'ftp://x/y',
@@ -28,17 +28,17 @@ fn test_is_url() {
 fn test_url_trust_warning() {
 	url := 'https://example.org/foo-1-1-any.pkg.tar.zst'
 	// no package check: the warning says so
-	none_level := url_trust_warning(url, alpm.SigLevel.database) or { '' }
+	none_level := url_trust_warning(url, nspkg.SigLevel.database) or { '' }
 	assert none_level.contains('not checked')
 	assert none_level.starts_with(url)
 	// optional: the .sig is read when the server offers one, not otherwise
-	optional := url_trust_warning(url, alpm.SigLevel.package | .package_optional) or { '' }
+	optional := url_trust_warning(url, nspkg.SigLevel.package | .package_optional) or { '' }
 	assert optional.contains('only if the server offers one')
 	// required: the load refuses an unsigned package, nothing to warn of
-	if note := url_trust_warning(url, alpm.SigLevel.package) {
+	if note := url_trust_warning(url, nspkg.SigLevel.package) {
 		assert false, 'a required signature was warned of: ${note}'
 	}
-	if note := url_trust_warning(url, alpm.SigLevel.package | .database) {
+	if note := url_trust_warning(url, nspkg.SigLevel.package | .database) {
 		assert false, 'a required signature was warned of: ${note}'
 	}
 }

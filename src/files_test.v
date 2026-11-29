@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 import os
 import testdb
 
@@ -204,7 +204,7 @@ fn test_file_owners() ! {
 		'coreutils':  ['usr/', 'usr/bin/', 'usr/bin/ls', 'usr/share/', 'usr/share/man/']
 		'zsh':        ['usr/', 'usr/bin/', 'usr/bin/zsh', 'usr/share/', 'usr/share/man/']
 	})!
-	handle := alpm.initialize(os.join_path(tmp, 'root') + '/', os.join_path(tmp, 'db') + '/')!
+	handle := nspkg.initialize(os.join_path(tmp, 'root') + '/', os.join_path(tmp, 'db') + '/')!
 	defer { handle.release() or {} }
 	mut localdb := handle.get_localdb()!
 	mut pkgcache := localdb.get_pkgcache() or { return error('the test db has no pkgcache') }

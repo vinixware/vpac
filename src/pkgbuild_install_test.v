@@ -50,11 +50,6 @@ fn test_review() ! {
 		'files in the package',
 		'PKGBUILD  a.patch  foo.install',
 	].join('\n')
-
-	// a generated package shows its source, then what was generated from it
-	g := generated_review('foo', 'PKGBUILD.lip', '(lip)', 'pkgname=foo', 'foo.install', 'x')
-	assert review_text(g, '') == 'PKGBUILD.lip\n(lip)\nPKGBUILD the build runs\npkgname=foo\nfoo.install\nx'
-	assert generated_review('foo', 'PKGBUILD.vsh', 'v', 'p', 'foo.install', '').files.len == 2
 }
 
 fn test_makepkg_line() ! {
@@ -108,10 +103,13 @@ fn test_archives_in() ! {
 		'PKGBUILD', 'notes.tar'] {
 		os.write_file(os.join_path(dir, f), '')!
 	}
+	native := os.join_path(dir, '.vpac-private')
+	os.mkdir(native)!
+	os.write_file(os.join_path(native, 'split-2-1-any.pkg.tar.zst'), '')!
 	mut got := archives_in(dir)!.map(os.base(it))
 	got.sort()
 	// an uncompressed archive counts, a signature and other files do not
-	assert got == ['bar-2-1-x86_64.pkg.tar.zst', 'foo-1.0-1-any.pkg.tar']
+	assert got == ['bar-2-1-x86_64.pkg.tar.zst', 'foo-1.0-1-any.pkg.tar', 'split-2-1-any.pkg.tar.zst']
 }
 
 fn test_makepkg_packagelist_names_what_is_built() ! {

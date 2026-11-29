@@ -1,6 +1,7 @@
 module vmakepkg
 
 import os
+import json2
 
 // spec_names is the bare pkgname or the split list: both spellings together
 // name one intent, so nothing is named twice, and the first mention's place
@@ -13,7 +14,7 @@ fn test_spec_names() ! {
 	assert spec_names(&Spec{ pkgname: 'foo', pkgnames: ['foo', 'bar'] })! == ['foo', 'bar']
 	// and a split list of repeats is one each, in first-mention order
 	assert spec_names(&Spec{ pkgnames: ['a', 'b', 'a', 'c', 'b'] })! == ['a', 'b', 'c']
-	// white space in a name is a mistake the lip format refuses too
+	// white space in a name is a mistake the recipe format refuses too
 	if _ := spec_names(&Spec{ pkgname: 'foo bar' }) {
 		assert false, 'a name with whitespace was taken'
 	} else {
@@ -46,11 +47,11 @@ fn test_spec_meta_name_is_the_pkgbase() ! {
 		'package': true
 	}
 	meta := spec_meta(&s, have)!
-	st := meta.as_struct()
-	// the head walks a list for :pkgname; name stays the base
-	names := lip_items_of(st.get('pkgname'), 'pkgname')!
+	st := meta
+	// the head walks a list for #:pkgname; name stays the base
+	names := recipe_items_of(st.get('pkgname'), 'pkgname')!
 	assert names == ['pkg-a', 'pkg-b']
-	assert st.get('name').as_string() == 'pkg-a'
+	assert st.get('name').as_string()! == 'pkg-a'
 }
 
 // Calls records which of an entry's functions ran, with what
@@ -182,18 +183,16 @@ fn test_vsh_run_generate() ! {
 	os.setenv('VPAC_V', '/usr/bin/v', true)
 	mut c := &Calls{}
 	entry := recording_entry(mut c, '')
-	// generate writes the PKGBUILD, and the .install its hooks need, beside
-	// the script, and runs no phase
+	// describing a recipe must not run its build phases
 	capture_stdout(fn [entry, script] () ! {
 		vsh_run(entry, ['generate'], script)!
 	})!
 	assert c.ran.len == 0
-	pkgbuild := os.read_file(os.join_path(dir, 'PKGBUILD'))!
-	assert pkgbuild.contains("pkgname='rec'"), pkgbuild
-	for phase in ['prepare', 'build', 'check', 'package'] {
-		assert pkgbuild.contains('${phase}() {'), phase
-	}
-	assert os.exists(os.join_path(dir, 'rec.install'))
+	desc := json2.decode[NativeRecipe](os.read_file(os.join_path(dir, 'recipe.json'))!)!
+	assert desc.spec.pkgnames == ['rec']
+	assert desc.phases == ['prepare', 'build', 'check', 'package']
+	assert desc.spec.hooks == ['post-install']
+	assert !os.exists(os.join_path(dir, 'PKGBUILD'))
 	// without the script's path there is nowhere to write
 	vsh_run(entry, ['generate'], '') or {
 		assert err.msg().contains('VPAC_VSH_PATH')
@@ -294,8 +293,7 @@ fn capture_stdout(f fn () !) !string {
 }
 
 fn test_vsh_run_generate_without_build() ! {
-	// no build phase, as makepkg allows: the PKGBUILD has no build() and
-	// still its package()
+	// data-only packages can go straight to the package phase
 	dir := os.join_path(os.vtmp_dir(), 'vpac_vsh_nobuild_${os.getpid()}')
 	os.mkdir_all(dir)!
 	defer { os.rmdir_all(dir) or {} }
@@ -318,9 +316,8 @@ fn test_vsh_run_generate_without_build() ! {
 	capture_stdout(fn [entry, script] () ! {
 		vsh_run(entry, ['generate'], script)!
 	})!
-	pkgbuild := os.read_file(os.join_path(dir, 'PKGBUILD'))!
-	assert !pkgbuild.contains('build() {'), pkgbuild
-	assert pkgbuild.contains('package() {'), pkgbuild
+	desc := json2.decode[NativeRecipe](os.read_file(os.join_path(dir, 'recipe.json'))!)!
+	assert desc.phases == ['package']
 }
 
 fn test_spec_epoch_edges() ! {
@@ -336,14 +333,14 @@ fn test_spec_epoch_edges() ! {
 	}
 	// absent and 0 are the same: no epoch in the head
 	zero := spec_meta(&base, have)!
-	assert !zero.as_struct().has('epoch')
+	assert !zero.has('epoch')
 	// a positive one is carried as it is
 	three := spec_meta(&Spec{
 		...base
 		epoch: 3
 	}, have)!
-	assert three.as_struct().get('epoch').as_int() == 3
-	// a negative one is said, as the lip's :epoch says it, not dropped
+	assert three.get('epoch').as_integer()! == 3
+	// a negative one is said, as the recipe's #:epoch says it, not dropped
 	for bad in [-1, -100] {
 		if _ := spec_meta(&Spec{
 			...base
@@ -352,7 +349,7 @@ fn test_spec_epoch_edges() ! {
 		{
 			assert false, 'epoch ${bad} was taken'
 		} else {
-			assert err.msg() == 'pkgbuild :epoch is negative; 0 means absent', err.msg()
+			assert err.msg() == 'pkgbuild #:epoch is negative; 0 means absent', err.msg()
 		}
 	}
 }

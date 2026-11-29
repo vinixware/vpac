@@ -4,7 +4,7 @@ module main
 import os
 import vmakepkg
 
-// root_provider is how vpac gets root: the config's (options :root "..."),
+// root_provider is how vpac gets root: the config's (options #:root "..."),
 // sudo unless it says otherwise. vpac re-runs itself through it with the
 // same arguments, so it gives the same pipes and exit status. it is a
 // command line of the user's own: any program that runs the words after it
@@ -74,10 +74,10 @@ fn reexec_as_root(args []string) ! {
 	invoker := current_user()!
 	words := root_provider.fields()
 	if words.len == 0 {
-		return error('config: options :root names no command to get root with')
+		return error('config: options #:root names no command to get root with')
 	}
 	provider := os.find_abs_path_of_executable(words[0]) or {
-		return error('${words[0]} is needed to run this as root, but it was not found: name another with (options :root "...") in the config')
+		return error('${words[0]} is needed to run this as root, but it was not found: name another with (options #:root "...") in the config')
 	}
 	// the compiler rides along, exactly like the invoker does
 	vbin := os.find_abs_path_of_executable('v') or { '' }

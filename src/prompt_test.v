@@ -468,7 +468,7 @@ fn test_verbose_log_says_what_a_run_went_on_from() ! {
 		verbose_flag, cfg_verbose, ui_kind = saved_flag, saved_cfg, saved_kind
 	}
 	fail := fn () []int {
-		went_on('release the alpm handle', error('the handle is not there'))
+		went_on('release the nspkg handle', error('the handle is not there'))
 		went_on('remove the temp dir /tmp/x', error(''))
 		return []
 	}
@@ -486,7 +486,7 @@ fn test_verbose_log_says_what_a_run_went_on_from() ! {
 		said := on_stdin(.text, '', fail)!
 		// a terminal gets it on stderr, marked, the reason after the what;
 		// a failure with no text of its own still names what failed
-		assert said.stderr == 'verbose: could not release the alpm handle: the handle is not there\nverbose: could not remove the temp dir /tmp/x: \n', said.stderr
+		assert said.stderr == 'verbose: could not release the nspkg handle: the handle is not there\nverbose: could not remove the temp dir /tmp/x: \n', said.stderr
 		assert said.channel.len == 0
 		// a frontend gets a message event marked verbose, and a warning for
 		// a reader that knows no verbose mark; stderr stays clean
@@ -496,7 +496,7 @@ fn test_verbose_log_says_what_a_run_went_on_from() ! {
 		events := ipc_events(told.channel)!
 		assert events.len == 2
 		assert events[0]['type']!.str() == 'message'
-		assert events[0]['text']!.str() == 'could not release the alpm handle: the handle is not there'
+		assert events[0]['text']!.str() == 'could not release the nspkg handle: the handle is not there'
 		assert events[0]['verbose']!.bool() && events[0]['warning']!.bool()
 	}
 	// an ordinary warning never carries the mark, verbose on or not

@@ -1,9 +1,9 @@
 module main
 
-import alpm
+import nspkg
 import os
 
-// --eval takes its blip from the next argument or from =; an empty one is
+// --eval takes its scheme from the next argument or from =; an empty one is
 // refused like an empty --config or --color value is
 fn test_scan_globals_eval() ! {
 	mut chosen := ''
@@ -14,8 +14,8 @@ fn test_scan_globals_eval() ! {
 	assert evals == ['(define x 1)']
 	assert rest == ['vpac', 's', 'zsh']
 
-	chosen, evals, rest = scan_globals(['vpac', '--eval=(define x 2)', '--config=other.lip', 's'])!
-	assert chosen == 'other.lip'
+	chosen, evals, rest = scan_globals(['vpac', '--eval=(define x 2)', '--config=other.scm', 's'])!
+	assert chosen == 'other.scm'
 	assert evals == ['(define x 2)']
 	assert rest == ['vpac', 's']
 
@@ -86,9 +86,9 @@ fn test_scan_globals_settles_the_ui_before_failing() {
 fn test_doubled_flags_count() ! {
 	r := parse_mode(['vpac', 'r', '-ss', '-u', 'foo'])! as ConfigRemove
 	assert r.recursive_level == 2 && r.unneeded && r.query == ['foo']
-	assert recurse_flags(r.recursive, r.recursive_level) == alpm.TransFlag.recurse | .recurse_all
+	assert recurse_flags(r.recursive, r.recursive_level) == nspkg.TransFlag.recurse | .recurse_all
 	one := parse_mode(['vpac', 'r', '--recursive', 'foo'])! as ConfigRemove
-	assert recurse_flags(one.recursive, one.recursive_level) == alpm.TransFlag.recurse
+	assert recurse_flags(one.recursive, one.recursive_level) == nspkg.TransFlag.recurse
 
 	c := parse_mode(['vpac', 'c', '-cc'])! as ConfigClean
 	assert c.level == 2 && !c.keep_current
@@ -268,15 +268,15 @@ fn test_needs_root_for_rank_follows_the_file() ! {
 	// printing a ranking writes nothing
 	assert !needs_root(ConfigRank{ query: [os_name] })!
 	// -o: a file the user may write, or may create, is the user's
-	assert !needs_root(ConfigRank{ output: os.join_path(tmp, 'new.lip'), query: [os_name] })!
-	os.write_file(os.join_path(tmp, 'there.lip'), '')!
-	assert !needs_root(ConfigRank{ output: os.join_path(tmp, 'there.lip'), query: [os_name] })!
+	assert !needs_root(ConfigRank{ output: os.join_path(tmp, 'new.scm'), query: [os_name] })!
+	os.write_file(os.join_path(tmp, 'there.scm'), '')!
+	assert !needs_root(ConfigRank{ output: os.join_path(tmp, 'there.scm'), query: [os_name] })!
 	// one it may not is root's: an existing read-only file, a new file in
 	// a read-only dir, and a path under a dir that is not there
-	os.chmod(os.join_path(tmp, 'there.lip'), 0o444)!
-	assert needs_root(ConfigRank{ output: os.join_path(tmp, 'there.lip'), query: [os_name] })!
-	assert needs_root(ConfigRank{ output: os.join_path(tmp, 'ro', 'new.lip'), query: [os_name] })!
-	assert needs_root(ConfigRank{ output: os.join_path(tmp, 'gone', 'new.lip'), query: [os_name] })!
+	os.chmod(os.join_path(tmp, 'there.scm'), 0o444)!
+	assert needs_root(ConfigRank{ output: os.join_path(tmp, 'there.scm'), query: [os_name] })!
+	assert needs_root(ConfigRank{ output: os.join_path(tmp, 'ro', 'new.scm'), query: [os_name] })!
+	assert needs_root(ConfigRank{ output: os.join_path(tmp, 'gone', 'new.scm'), query: [os_name] })!
 	// -w writes the config's mirror file: the rank dir decides, and -o,
 	// when both are given, is the file that is written
 	rank_dir = tmp
@@ -285,7 +285,7 @@ fn test_needs_root_for_rank_follows_the_file() ! {
 	assert needs_root(ConfigRank{ write: true, query: [os_name] })!
 	assert !needs_root(ConfigRank{
 		write:  true
-		output: os.join_path(tmp, 'new.lip')
+		output: os.join_path(tmp, 'new.scm')
 		query:  [os_name]
 	})!
 	// an os the ranker does not know is an error before any escalation

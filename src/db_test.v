@@ -3,7 +3,7 @@ module main
 import os
 
 // the signature level libalpm ends up with, read back through vpac's own
-// setup. the alpm binding once wrote its SigLevel bits as masks where a V
+// setup. the nspkg binding once wrote its SigLevel bits as masks where a V
 // flag enum takes positions, and libalpm got 6 instead of 3075: no package
 // or database signature was ever checked
 fn test_default_siglevel_reaches_libalpm() ! {
@@ -47,7 +47,7 @@ fn test_default_siglevel_reaches_libalpm() ! {
 	assert int(usage) == 1 | 2
 }
 
-// every name the config's (network :siglevel ...) takes is libalpm's bit
+// every name the config's (network #:siglevel ...) takes is libalpm's bit
 fn test_siglevel_names() {
 	want := {
 		'package':              1 << 0

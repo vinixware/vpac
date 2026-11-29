@@ -264,7 +264,7 @@ fn need_query(query []string, what string) ! {
 }
 
 // scan_globals collects vpac's own flags, wherever they stand in the command
-// line: --config chooses the config file, --eval extends the config with blip
+// line: --config chooses the config file, --eval extends the config with
 // code run after it. both repeatable, both also usable as --flag=value. the
 // flags are stripped from the args (the program name stays first, the mode
 // second), so a mode never sees them; escalation still gets the original
@@ -305,7 +305,7 @@ fn scan_globals(args []string) !(string, []string, []string) {
 		} else if arg.starts_with('--eval=') {
 			expr := arg.all_after('=')
 			if expr == '' {
-				return error('--eval needs blip code')
+				return error('--eval needs config code')
 			}
 			evals << expr
 			i++
@@ -401,7 +401,7 @@ type ModeConfig = ConfigAutoRemove
 	| ConfigWhich
 
 // mode_flags reads a mode's flags into its struct, then lays the config's
-// options under them: a flag the config turns on (options :noconfirm true)
+// options under them: a flag the config turns on (options #:noconfirm #t)
 // is on for every mode that has it, as if it stood on the command line.
 // the command line can only add to that; --eval turns one off for a run.
 // an option the mode's struct has no field for is an error
@@ -476,7 +476,7 @@ fn parse_mode(args []string) !ModeConfig {
 			if !flag_given(once, 'thold', 't') {
 				c.thold = cfg_search_thold
 			} else if c.thold < 0.0 || c.thold > 1.0 {
-				// the config's (search :thold) is held to the same range
+				// the config's (search #:thold) is held to the same range
 				return error('--thold must be between 0 and 1, not ${c.thold}')
 			}
 			c.unrequired_level = level
@@ -556,7 +556,7 @@ fn parse_mode(args []string) !ModeConfig {
 			if !flag_given(args, 'top', 'n') {
 				c.top = rank_top
 			} else if c.top < 1 {
-				// the config's (rank :top) is held to the same floor
+				// the config's (rank #:top) is held to the same floor
 				return error('--top must be at least 1, not ${c.top}')
 			}
 			ModeConfig(c)
@@ -667,12 +667,26 @@ fn run_mode(c ModeConfig) !int {
 }
 
 fn main() {
-	// --lip-run <lip> <phase> [args...] is what a PKGBUILD generated from a
-	// PKGBUILD.lip calls back (vpac b): it runs one phase of the lip. it is no
-	// mode, reads no config and never needs root
-	if os.args.len > 3 && os.args[1] == '--lip-run' {
-		vmakepkg.lip_run_phase(os.args[2], os.args[3], os.args[4..]) or {
-			eprintln(error_text('lip: ${err.msg()}'))
+	if os.args.len > 1 && os.args[1] == '--makepkg-query' {
+		code := makepkg_query(os.args[2..]) or { print_err(err.msg()) }
+		exit(code)
+	}
+	if os.args.len > 1 && os.args[1] == '--package-hook' {
+		vmakepkg.package_hook(os.args[2..]) or { print_err(err.msg()) }
+		return
+	}
+	if os.args.len > 1 && os.args[1] == '--native-build' {
+		if os.args.len !in [4, 5] || (os.args.len == 5 && os.args[4] != '--sign') {
+			print_err('native build expects a recipe, an output list and optional --sign')
+		}
+		archives := vmakepkg.native_build(os.args[2], os.args.len == 5) or { print_err(err.msg()) }
+		os.write_file(os.args[3], archives.join('\n') + '\n') or { print_err(err.msg()) }
+		return
+	}
+	// recipe workers start without loading the system config.
+	if os.args.len > 3 && os.args[1] == '--recipe-run' {
+		vmakepkg.recipe_run_phase(os.args[2], os.args[3], os.args[4..]) or {
+			eprintln(error_text('recipe: ${err.msg()}'))
 			exit(1)
 		}
 		exit(0)

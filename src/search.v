@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 import strings
 
 // terms_match is the classic match: every term is in the name or in the
@@ -18,7 +18,7 @@ fn terms_match(name string, desc string, terms []string) bool {
 }
 
 // match_classic is the classic match of a libalpm package
-fn match_classic(pkg &alpm.Package, config ConfigSearch) bool {
+fn match_classic(pkg &nspkg.Package, config ConfigSearch) bool {
 	return terms_match(pkg.get_name(), pkg.get_desc(), config.query)
 }
 
@@ -32,7 +32,7 @@ fn jw_if_match(config ConfigSearch, needle string, haystack string) ?f64 {
 
 // match_fuzzy_name needs every term to match the name, and scores the name by
 // the average of the terms
-fn match_fuzzy_name(pkg &alpm.Package, config ConfigSearch) ?f64 {
+fn match_fuzzy_name(pkg &nspkg.Package, config ConfigSearch) ?f64 {
 	if config.query.len == 0 {
 		return none
 	}
@@ -55,7 +55,7 @@ fn fuzzy_desc_hit(config ConfigSearch, term string, words []string) bool {
 	return false
 }
 
-fn match_fuzzy_desc(pkg &alpm.Package, config ConfigSearch) bool {
+fn match_fuzzy_desc(pkg &nspkg.Package, config ConfigSearch) bool {
 	if config.query.len == 0 {
 		return false
 	}
@@ -69,11 +69,11 @@ fn match_fuzzy_desc(pkg &alpm.Package, config ConfigSearch) bool {
 }
 
 struct Scored {
-	pkg   &alpm.Package
+	pkg   &nspkg.Package
 	score f64
 }
 
-fn build_matches(pkgs []&alpm.Package, config ConfigSearch) []&alpm.Package {
+fn build_matches(pkgs []&nspkg.Package, config ConfigSearch) []&nspkg.Package {
 	return if config.fuzzy {
 		mut m_name := []Scored{cap: pkgs.len}
 		for pkg in pkgs {
@@ -94,7 +94,7 @@ fn build_matches(pkgs []&alpm.Package, config ConfigSearch) []&alpm.Package {
 		m_desc_pkg := pkgs.filter(|pkg| !by_name[pkg.get_name()] && match_fuzzy_desc(pkg, config))
 		// one new list, the name matches then the description ones: neither
 		// of the two it is made of is written to
-		mut matches := []&alpm.Package{cap: m_name_pkg.len + m_desc_pkg.len}
+		mut matches := []&nspkg.Package{cap: m_name_pkg.len + m_desc_pkg.len}
 		matches << m_name_pkg
 		matches << m_desc_pkg
 		matches
@@ -124,7 +124,7 @@ struct GroupRef {
 
 // group_source is how a listing names a db: the local one is 'local', as
 // the installed packages are everywhere else
-fn group_source(handle &alpm.Handle, db &alpm.DB) string {
+fn group_source(handle &nspkg.Handle, db &nspkg.DB) string {
 	if localdb := handle.get_localdb() {
 		if voidptr(localdb) == voidptr(db) {
 			return 'local'
@@ -134,7 +134,7 @@ fn group_source(handle &alpm.Handle, db &alpm.DB) string {
 }
 
 // sync_groups lists every group of the dbs, db by db
-fn sync_groups(handle &alpm.Handle, dbs []&alpm.DB) []GroupRef {
+fn sync_groups(handle &nspkg.Handle, dbs []&nspkg.DB) []GroupRef {
 	mut out := []GroupRef{}
 	for db in dbs {
 		mut node := db.get_groupcache() or { continue }
@@ -150,7 +150,7 @@ fn sync_groups(handle &alpm.Handle, dbs []&alpm.DB) []GroupRef {
 
 // scope_repo narrows a search to one repo when its first name is one, like
 // 'vpac s -r extra zsh': the dbs left, and the query without the repo
-fn scope_repo(dbs []&alpm.DB, query []string) ([]&alpm.DB, []string) {
+fn scope_repo(dbs []&nspkg.DB, query []string) ([]&nspkg.DB, []string) {
 	if query.len > 1 && dbs.any(it.get_name() == query[0]) {
 		return dbs.filter(it.get_name() == query[0]), query[1..]
 	}
@@ -161,7 +161,7 @@ fn scope_repo(dbs []&alpm.DB, query []string) ([]&alpm.DB, []string) {
 // sync dbs, or the local db for pacman's -Qg. the filters look at the
 // installed packages: a member that is not installed cannot pass them, and
 // sync_dbs is what the sync-comparing ones compare with
-fn collect_group_members(mut listing Listing, handle &alpm.Handle, dbs []&alpm.DB, sync_dbs []&alpm.DB, config ConfigSearch) ! {
+fn collect_group_members(mut listing Listing, handle &nspkg.Handle, dbs []&nspkg.DB, sync_dbs []&nspkg.DB, config ConfigSearch) ! {
 	for name in config.query {
 		mut found := false
 		// a group several dbs carry lists each member once, from the first
@@ -197,7 +197,7 @@ fn collect_group_members(mut listing Listing, handle &alpm.Handle, dbs []&alpm.D
 
 // collect_search lists the matches of the query: the installed packages, the
 // sync dbs and the pkgbuild repos, each when the config asks for it
-fn collect_search(mut listing Listing, mut ui TransUI, mut handle &alpm.Handle, config ConfigSearch) ! {
+fn collect_search(mut listing Listing, mut ui TransUI, mut handle &nspkg.Handle, config ConfigSearch) ! {
 	if config.local {
 		mut pkgcache := local_pkgcache(handle)!
 
@@ -233,7 +233,7 @@ fn collect_search(mut listing Listing, mut ui TransUI, mut handle &alpm.Handle, 
 	if config.pkgbuild {
 		mut brepos := pkgbuild_repos()
 		if brepos.len == 0 {
-			return error('no pkgbuild repo in the config: add (repo :name "aur" :type "pkgbuild" :src "https://aur.archlinux.org")')
+			return error('no pkgbuild repo in the config: add (repo #:name "aur" #:type "pkgbuild" #:src "https://aur.archlinux.org")')
 		}
 		// a first name that is a pkgbuild repo narrows the search to it
 		mut bquery := config.query.clone()
@@ -276,7 +276,7 @@ fn search(config ConfigSearch) ! {
 	}
 	mut ui := new_trans_ui(noconfirm: config.noconfirm)
 	mut handle := init_handle(ui)!
-	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	defer { handle.release() or { went_on('release the nspkg handle', err) } }
 	defer { ui.stop() }
 
 	fields := parse_fields(config.fields, cfg_search_fields)!
@@ -287,8 +287,8 @@ fn search(config ConfigSearch) ! {
 
 	if config.groups {
 		mut scope := config
-		mut dbs := []&alpm.DB{}
-		mut sync_dbs := []&alpm.DB{}
+		mut dbs := []&nspkg.DB{}
+		mut sync_dbs := []&nspkg.DB{}
 		if config.local {
 			// pacman's -Qg: the groups of the installed packages, read from
 			// the local db. the sync dbs come in only for a filter that

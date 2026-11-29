@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 import os
 
 // pacman's -Dk and -Dkk, as vpac v -D and -DD. every check returns the
@@ -29,7 +29,7 @@ fn db_local_files(dbpath string) ![]string {
 
 // db_missing_deps: every dependency of the packages, satisfied among the
 // packages themselves
-fn db_missing_deps(handle &alpm.Handle, pkgs &alpm.List) []string {
+fn db_missing_deps(handle &nspkg.Handle, pkgs &nspkg.List) []string {
 	mut out := []string{}
 	mut head := handle.checkdeps(unsafe { nil }, unsafe { nil }, pkgs, 0)
 	defer {
@@ -37,7 +37,7 @@ fn db_missing_deps(handle &alpm.Handle, pkgs &alpm.List) []string {
 		// inner first, then the list, as pacman's check_db_missing_deps does
 		head.free_inner(fn (p voidptr) {
 			unsafe {
-				miss := &alpm.DepMissing(p)
+				miss := &nspkg.DepMissing(p)
 				miss.free()
 			}
 		})
@@ -46,7 +46,7 @@ fn db_missing_deps(handle &alpm.Handle, pkgs &alpm.List) []string {
 	// node walks to nil; the head is what lives
 	mut node := head
 	for node != unsafe { nil } {
-		miss := unsafe { &alpm.DepMissing(node.data) }
+		miss := unsafe { &nspkg.DepMissing(node.data) }
 		target := unsafe { cstring_to_vstring(miss.target) }
 		out << "missing '${miss.depend.compute_string()}' dependency for '${target}'"
 		node = node.next
@@ -55,7 +55,7 @@ fn db_missing_deps(handle &alpm.Handle, pkgs &alpm.List) []string {
 }
 
 // db_package_conflicts: no two installed packages conflict
-fn db_package_conflicts(handle &alpm.Handle, pkgs &alpm.List) []string {
+fn db_package_conflicts(handle &nspkg.Handle, pkgs &nspkg.List) []string {
 	mut out := []string{}
 	mut head := handle.checkconflicts(pkgs)
 	defer {
@@ -63,7 +63,7 @@ fn db_package_conflicts(handle &alpm.Handle, pkgs &alpm.List) []string {
 		// check_db_local_package_conflicts does: inner, then the list
 		head.free_inner(fn (p voidptr) {
 			unsafe {
-				conf := &alpm.Conflict(p)
+				conf := &nspkg.Conflict(p)
 				conf.free()
 			}
 		})
@@ -72,7 +72,7 @@ fn db_package_conflicts(handle &alpm.Handle, pkgs &alpm.List) []string {
 	// node walks to nil; the head is what lives
 	mut node := head
 	for node != unsafe { nil } {
-		c := unsafe { &alpm.Conflict(node.data) }
+		c := unsafe { &nspkg.Conflict(node.data) }
 		out << "'${c.package1.get_name()}' conflicts with '${c.package2.get_name()}'"
 		node = node.next
 	}
@@ -81,7 +81,7 @@ fn db_package_conflicts(handle &alpm.Handle, pkgs &alpm.List) []string {
 
 // db_filelist_conflicts: no file, directories aside, belongs to two
 // packages. every pair of owners is reported, in file order
-fn db_filelist_conflicts(pkgs []&alpm.Package) []string {
+fn db_filelist_conflicts(pkgs []&nspkg.Package) []string {
 	// the owners of every file seen so far, so a third package that shares
 	// one clashes with both of the ones before it
 	mut owners := map[string][]string{}
@@ -109,7 +109,7 @@ fn db_filelist_conflicts(pkgs []&alpm.Package) []string {
 // check_db_local is -Dk: the local db's files, then its packages'
 // dependencies, conflicts and shared files. the checks accumulate: each one
 // speaks for itself, and none hides the later ones behind an early return
-fn check_db_local(handle &alpm.Handle, dbpath string) ![]string {
+fn check_db_local(handle &nspkg.Handle, dbpath string) ![]string {
 	mut out := db_local_files(dbpath)!
 	mut pkgcache := local_pkgcache(handle)!
 	out << db_missing_deps(handle, pkgcache)
@@ -121,8 +121,8 @@ fn check_db_local(handle &alpm.Handle, dbpath string) ![]string {
 // check_db_sync is -Dkk: every sync package's dependencies, satisfied
 // across all the sync dbs. a cache that cannot be read has the db say so;
 // the check does not quietly pretend that db has no packages
-fn check_db_sync(handle &alpm.Handle) ![]string {
-	mut all := &alpm.List(unsafe { nil })
+fn check_db_sync(handle &nspkg.Handle) ![]string {
+	mut all := &nspkg.List(unsafe { nil })
 	mut syncdbs := handle.get_syncdbs()!
 	for db in syncdbs.dbs() {
 		// a cache that cannot be read is named, so its unchecked packages
@@ -141,7 +141,7 @@ fn check_db_sync(handle &alpm.Handle) ![]string {
 
 // verify_db is vpac v -D (level 1) and -DD (level 2). each error is a failed
 // target, so vpac exits 1 when there is any
-fn verify_db(mut handle &alpm.Handle, level int) ! {
+fn verify_db(mut handle &nspkg.Handle, level int) ! {
 	errors := if level >= 2 {
 		init_repos(mut handle)!
 		check_db_sync(handle)!

@@ -1,26 +1,26 @@
 module main
 
-import alpm
+import nspkg
 
 // local_group_pkgs are the installed members of a group, pacman -R's
 // fallback for a target that is no package: the local db's own group
-fn local_group_pkgs(handle &alpm.Handle, name string) []&alpm.Package {
-	localdb := handle.get_localdb() or { return []&alpm.Package{} }
-	group := localdb.get_group(name) or { return []&alpm.Package{} }
+fn local_group_pkgs(handle &nspkg.Handle, name string) []&nspkg.Package {
+	localdb := handle.get_localdb() or { return []&nspkg.Package{} }
+	group := localdb.get_group(name) or { return []&nspkg.Package{} }
 	return group.packages.pkgs()
 }
 
 // recurse_flags is pacman's -s: once takes the dependencies the removal
 // leaves unneeded, twice (-ss, or --recursive with -s) the ones that were
 // installed explicitly too
-fn recurse_flags(recursive bool, level int) alpm.TransFlag {
+fn recurse_flags(recursive bool, level int) nspkg.TransFlag {
 	n := level + if recursive { 1 } else { 0 }
 	return if n >= 2 {
-		alpm.TransFlag.recurse | .recurse_all
+		nspkg.TransFlag.recurse | .recurse_all
 	} else if n == 1 {
-		alpm.TransFlag.recurse
+		nspkg.TransFlag.recurse
 	} else {
-		alpm.trans_flag_0
+		nspkg.trans_flag_0
 	}
 }
 
@@ -35,7 +35,7 @@ fn remove(config ConfigRemove) ! {
 	}
 
 	mut handle := init_handle(ui)!
-	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	defer { handle.release() or { went_on('release the nspkg handle', err) } }
 	defer { ui.stop() }
 	defer { trans_cleanup(handle) }
 	TransOptions{
@@ -53,7 +53,7 @@ fn remove(config ConfigRemove) ! {
 	// looked up, and then the run stops, as pacman's -R does. a target is a
 	// package, what satisfies its version constraint, or a group of the
 	// local db
-	mut pkgs := []&alpm.Package{}
+	mut pkgs := []&nspkg.Package{}
 	mut missed := 0
 	for target in config.query {
 		name := local_target_name(target)

@@ -1,9 +1,9 @@
 module main
 
-import alpm
-import alpm.tests.archivefixtures
-import alpm.tests.httpfixtures
-import alpm.tests.signaturefixtures
+import nspkg
+import nspkg.tests.archivefixtures
+import nspkg.tests.httpfixtures
+import nspkg.tests.signaturefixtures
 import crypto.sha256
 import encoding.base64
 import json2
@@ -50,14 +50,14 @@ fn test_prepare_conflict_keeps_its_error_kind_after_copying_names() ! {
 	defer { os.rmdir_all(s.tmp) or { went_on('remove the test system', err) } }
 	testdb.write_local(s.path('db'), [testdb.Pkg{ name: 'old', conflicts: ['new'] }])!
 	s.publish([FakePkg{ name: 'new' }])!
-	handle := alpm.initialize(s.path('root'), s.path('db'))!
-	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	handle := nspkg.initialize(s.path('root'), s.path('db'))!
+	defer { handle.release() or { went_on('release the nspkg handle', err) } }
 	db := handle.register_syncdb('core', 0)!
 	trans_begin(handle, .nolock)!
 	defer { trans_cleanup(handle) }
 	handle.add_pkg(db.get_pkg('new') or { return error('missing new package') })!
 	trans_prepare_checked(handle) or {
-		assert err.code() == int(alpm.Errno.conflicting_deps)
+		assert err.code() == int(nspkg.Errno.conflicting_deps)
 		assert err.msg().contains('unresolvable package conflicts:')
 		assert err.msg().contains('new and old are in conflict')
 		return
@@ -223,7 +223,7 @@ fn tar(out string, dir string, entries []string) ! {
 // installed is the local db's name to version, read the way the next
 // command would read it: a fresh handle
 fn (s FakeSystem) installed() !map[string]string {
-	handle := alpm.initialize(s.path('root') + '/', s.path('db') + '/')!
+	handle := nspkg.initialize(s.path('root') + '/', s.path('db') + '/')!
 	defer { handle.release() or {} }
 	// an empty db is no packages; one that cannot be read is an error, not
 	// 'nothing installed' (pkgcache_of tells the two apart by libalpm's errno)
@@ -235,8 +235,8 @@ fn (s FakeSystem) installed() !map[string]string {
 	return out
 }
 
-fn (s FakeSystem) reason_of(name string) !alpm.PackageReason {
-	handle := alpm.initialize(s.path('root') + '/', s.path('db') + '/')!
+fn (s FakeSystem) reason_of(name string) !nspkg.PackageReason {
+	handle := nspkg.initialize(s.path('root') + '/', s.path('db') + '/')!
 	defer { handle.release() or {} }
 	return (handle.find_local_pkg(name) or { return error('${name} is not installed') }).get_reason()
 }
@@ -635,7 +635,7 @@ fn test_an_empty_system_is_no_error() ! {
 fn test_pkgcache_of() ! {
 	s := fake_system('pkgcache')!
 	defer { os.rmdir_all(s.tmp) or {} }
-	handle := alpm.initialize(s.path('root') + '/', s.path('db') + '/')!
+	handle := nspkg.initialize(s.path('root') + '/', s.path('db') + '/')!
 	// empty: a nil list, which reads as no packages
 	mut empty := local_pkgcache(handle)!
 	assert empty == unsafe { nil }
@@ -644,7 +644,7 @@ fn test_pkgcache_of() ! {
 	handle.release()!
 
 	s.install_local(foo('1.0-1', 'one'))!
-	full_handle := alpm.initialize(s.path('root') + '/', s.path('db') + '/')!
+	full_handle := nspkg.initialize(s.path('root') + '/', s.path('db') + '/')!
 	mut full := local_pkgcache(full_handle)!
 	assert full.pkgs().map(it.get_name()) == ['foo']
 	full_handle.release()!
@@ -655,7 +655,7 @@ fn test_pkgcache_of() ! {
 	}
 	// a db libalpm cannot read is still an error, with libalpm's reason. the
 	// handle opens first: libalpm reads the packages only when asked
-	broken := alpm.initialize(s.path('root') + '/', s.path('db') + '/')!
+	broken := nspkg.initialize(s.path('root') + '/', s.path('db') + '/')!
 	defer { broken.release() or {} }
 	os.chmod(s.path('db/local'), 0)!
 	defer { os.chmod(s.path('db/local'), 0o755) or {} }
@@ -760,6 +760,9 @@ fn test_find_refresh_takes_the_full_handle() ! {
 		}
 		read := find_handle(mut ui, false)!
 		defer { read.release() or {} }
+		if read.option_get_gpgdir() != refresh.option_get_gpgdir() {
+			return error('a cached file database must use the same keyring as a refresh')
+		}
 		if read.option_get_dbext() != '.files' {
 			return error('a lookup reads ${read.option_get_dbext()}')
 		}
@@ -1114,6 +1117,34 @@ fn providers_of(run FrontendRun) map[string][]string {
 		out[e['path']!.str()] = names
 	}
 	return out
+}
+
+fn test_find_verifies_cached_files_with_the_configured_keyring() ! {
+	s := with_file_dbs('findsigned', [FakePkg{
+		name: 'probe'
+		files: { 'usr/bin/probe': 'fixture' }
+	}])!
+	defer { os.rmdir_all(s.tmp) or {} }
+	ring := signaturefixtures.create(s.path('gpg'))!
+	defer { signaturefixtures.cleanup(ring.path) or {} }
+	ring.trust(ring.fingerprint, 6)!
+	path := s.path('db/sync/core.files')
+	ring.sign(path, [ring.fingerprint], false)!
+	lookup := fn () ! {
+		cfg_siglevel = .database
+		find(ConfigFind{ query: ['usr/bin/probe'] })!
+	}
+	valid := s.run('', lookup)!
+	assert valid.err == '', valid.err
+	assert providers_of(valid)['usr/bin/probe']! == ['probe']
+
+	other := s.path('different-content')
+	os.write_file(other, 'different content')!
+	ring.sign(other, [ring.fingerprint], false)!
+	os.cp(other + '.sig', path + '.sig')!
+	invalid := s.run('', lookup)!
+	assert invalid.err.contains('invalid or corrupted database'), invalid.err
+	assert invalid.of('provides').len == 0
 }
 
 fn test_find_owner_index_answers_as_the_walk() ! {
@@ -1746,7 +1777,7 @@ fn test_needed_group_queries_deliver_skip_warnings() ! {
 		mut ui := new_trans_ui()
 		defer { ui.stop() }
 		mut handle := init_handle(ui)!
-		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { handle.release() or { went_on('release the nspkg handle', err) } }
 		init_repos(mut handle)!
 		handle.trans_init(.needed | .nolock)!
 		defer { handle.trans_release() or { went_on('release the test transaction', err) } }
@@ -1986,8 +2017,8 @@ fn test_package_info_preserves_metadata_and_archive_read_failure_kinds() ! {
 	assert run.of('info').len == 1
 	errors := target_errors(run)
 	assert errors.len == 2
-	assert errors[0].contains(alpm.Errno.pkg_invalid.strerror())
-	assert errors[1].contains(alpm.Errno.libarchive.strerror())
+	assert errors[0].contains(nspkg.Errno.pkg_invalid.strerror())
+	assert errors[1].contains(nspkg.Errno.libarchive.strerror())
 	messages := run.of('message').filter(it['text']!.str().starts_with('missing package metadata in ') || it['text']!.str().starts_with('error while reading package '))
 	assert messages.len == 2
 	assert messages[0]['text']!.str() == 'missing package metadata in ${missing}'
@@ -2012,7 +2043,7 @@ fn test_bad_package_mtree_falls_back_without_rejecting_the_archive() ! {
 	run := s.run('', fn [path] () ! {
 		mut ui := new_trans_ui()
 		handle := init_handle(ui)!
-		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { handle.release() or { went_on('release the nspkg handle', err) } }
 		defer { ui.stop() }
 		pkg := handle.pkg_load(path, 1, 0)!
 		defer { pkg.free_pkg() or { went_on('free the test package', err) } }
@@ -2035,7 +2066,7 @@ fn test_raw_signature_failure_reaches_the_frontend_before_its_target_error() ! {
 	run := s.run('', fn [path] () ! {
 		mut ui := new_trans_ui()
 		handle := init_handle(ui)!
-		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { handle.release() or { went_on('release the nspkg handle', err) } }
 		defer { ui.stop() }
 		pkg := handle.pkg_load(path, 0, 0)!
 		defer { pkg.free_pkg() or { went_on('free the test package', err) } }
@@ -2057,7 +2088,7 @@ fn test_raw_signature_failure_reaches_the_frontend_before_its_target_error() ! {
 	assert ordered[0]['warning']!.bool() && !(ordered[0]['error'] or { json2.Any(false) }).bool()
 	assert ordered[1]['type']!.str() == 'message'
 	assert ordered[2]['type']!.str() == 'error'
-	assert target_errors(run) == ['signature check failed: ' + alpm.Errno.gpgme.strerror()]
+	assert target_errors(run) == ['signature check failed: ' + nspkg.Errno.gpgme.strerror()]
 	assert os.read_bytes(path)! == bytes
 	assert os.read_file(path + '.sig')! == ''
 	assert !s.lock_left()
@@ -2076,7 +2107,7 @@ fn test_signature_context_allocation_error_reaches_frontends_and_allows_a_retry(
 	run := s.run('', fn [path] () ! {
 		mut ui := new_trans_ui()
 		handle := init_handle(ui)!
-		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { handle.release() or { went_on('release the nspkg handle', err) } }
 		defer { ui.stop() }
 		pkg := handle.pkg_load(path, 0, 0)!
 		defer { pkg.free_pkg() or { went_on('free the test package', err) } }
@@ -2106,7 +2137,7 @@ fn test_signature_context_allocation_error_reaches_frontends_and_allows_a_retry(
 	assert messages[0]['warning']!.bool() && messages[0]['error']!.bool()
 	ordered := run.events.filter(it['type']!.str() in ['message', 'error'])
 	assert ordered.map(it['type']!.str()) == ['message', 'error']
-	assert target_errors(run) == ['signature check failed: ' + alpm.Errno.gpgme.strerror()]
+	assert target_errors(run) == ['signature check failed: ' + nspkg.Errno.gpgme.strerror()]
 	assert os.read_bytes(path)! == bytes
 	assert os.read_bytes(path + '.sig')! == sig
 	assert !s.lock_left()
@@ -2129,7 +2160,7 @@ fn test_package_load_still_verifies_after_a_failed_preliminary_key_lookup() ! {
 		run := s.run('', fn [path, tampered] () ! {
 			mut ui := new_trans_ui()
 			handle := init_handle(ui)!
-			defer { handle.release() or { went_on('release the alpm handle', err) } }
+			defer { handle.release() or { went_on('release the nspkg handle', err) } }
 			defer { ui.stop() }
 			mut state := unsafe { frontend_signature_fault }
 			saved_remaining, saved_failures := state.remaining, state.failures
@@ -2176,14 +2207,18 @@ fn test_missing_keyring_warns_frontends_once_across_repeated_signature_checks() 
 	run := s.run('', fn [path] () ! {
 		mut ui := new_trans_ui()
 		handle := init_handle(ui)!
-		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { handle.release() or { went_on('release the nspkg handle', err) } }
 		defer { ui.stop() }
 		pkg := handle.pkg_load(path, 0, 0)!
 		defer { pkg.free_pkg() or { went_on('free the test package', err) } }
 		for attempt in 0 .. 2 {
 			result := pkg.check_pgp_signature() or { return error('could not inspect the unknown-key signature') }
 			defer { result.cleanup() or { went_on('clean up the signature result', err) } }
-			check(handle.errno() == if attempt == 0 { alpm.Errno.not_a_file } else { alpm.Errno.ok }, 'keyring warning retains the source error state')!
+			check(handle.errno() == if attempt == 0 {
+				nspkg.Errno.not_a_file
+			} else {
+				nspkg.Errno.ok
+			}, 'keyring warning retains the source error state')!
 			check(result.count == 1 && unsafe { result.results[0].status == .key_unknown }, 'missing key is reported without importing it')!
 		}
 	})!
@@ -2213,7 +2248,7 @@ fn test_modern_keybox_verifies_without_a_false_missing_keyring_warning() ! {
 	run := s.run('', fn [path] () ! {
 		mut ui := new_trans_ui()
 		handle := init_handle(ui)!
-		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { handle.release() or { went_on('release the nspkg handle', err) } }
 		defer { ui.stop() }
 		pkg := handle.pkg_load(path, 0, 0)!
 		defer { pkg.free_pkg() or { went_on('free the test package', err) } }
@@ -2246,7 +2281,7 @@ fn test_issuer_extraction_errors_reach_frontends_and_preserve_the_previous_errno
 			run := s.run('', fn [prior, data, identifier] () ! {
 				mut ui := new_trans_ui()
 				handle := init_handle(ui)!
-				defer { handle.release() or { went_on('release the alpm handle', err) } }
+				defer { handle.release() or { went_on('release the nspkg handle', err) } }
 				defer { ui.stop() }
 				if prior {
 					if _ := handle.register_syncdb('', 0) {
@@ -2302,7 +2337,7 @@ fn test_embedded_signature_verifies_the_recorded_file_without_a_package_cache() 
 		defer { os.chdir(previous) or { went_on('restore the test directory', err) } }
 		mut ui := new_trans_ui()
 		handle := init_handle(ui)!
-		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { handle.release() or { went_on('release the nspkg handle', err) } }
 		defer { ui.stop() }
 		handle.option_set_gpgdir(home)!
 		handle.option_set_cachedirs(unsafe { nil })!
@@ -2331,7 +2366,7 @@ fn test_database_signature_requirement_reaches_frontends() ! {
 		run := s.run('', fn [level] () ! {
 			mut ui := new_trans_ui()
 			handle := init_handle(ui)!
-			defer { handle.release() or { went_on('release the alpm handle', err) } }
+			defer { handle.release() or { went_on('release the nspkg handle', err) } }
 			defer { ui.stop() }
 			db := handle.register_syncdb('core', level)!
 			if level == 1024 {
@@ -2374,7 +2409,7 @@ fn test_database_marginal_trust_policy_reports_its_reason() ! {
 		run := s.run('', fn [home, level] () ! {
 			mut ui := new_trans_ui()
 			handle := init_handle(ui)!
-			defer { handle.release() or { went_on('release the alpm handle', err) } }
+			defer { handle.release() or { went_on('release the nspkg handle', err) } }
 			defer { ui.stop() }
 			handle.option_set_gpgdir(home)!
 			db := handle.register_syncdb('core', level)!
@@ -2412,7 +2447,7 @@ fn test_declined_database_key_import_is_reported_without_importing_the_key() ! {
 	run := s.run('{"id": 1, "answer": false}\n', fn [home] () ! {
 		mut ui := new_trans_ui()
 		handle := init_handle(ui)!
-		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { handle.release() or { went_on('release the nspkg handle', err) } }
 		defer { ui.stop() }
 		handle.option_set_gpgdir(home)!
 		db := handle.register_syncdb('core', 1024)!
@@ -2469,7 +2504,7 @@ fn test_failed_remote_key_lookup_reaches_frontends_after_the_import_question() !
 	run := s.run('{"id": 1, "answer": true}\n', fn [home] () ! {
 		mut ui := new_trans_ui()
 		handle := init_handle(ui)!
-		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { handle.release() or { went_on('release the nspkg handle', err) } }
 		defer { ui.stop() }
 		handle.option_set_gpgdir(home)!
 		db := handle.register_syncdb('core', 1024)!
@@ -2604,7 +2639,7 @@ mut:
 	closed bool
 }
 
-fn local_cache_read_fault_log(context voidptr, level alpm.LogLevel, message &u8) {
+fn local_cache_read_fault_log(context voidptr, level nspkg.LogLevel, message &u8) {
 	mut fault := unsafe { &LocalCacheReadFault(context) }
 	if fault.closed || !level.has(.function) { return }
 	if unsafe { cstring_to_vstring(message) } != 'loading package data for app : level=0x1\n' {
@@ -2633,7 +2668,7 @@ fn test_local_cache_read_failure_is_reported_and_can_be_retried() ! {
 	run := s.run('', fn [fault] () ! {
 		mut ui := new_trans_ui()
 		handle := init_handle(ui)!
-		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { handle.release() or { went_on('release the nspkg handle', err) } }
 		defer { ui.stop() }
 		handle.option_set_logcb_line(local_cache_read_fault_log, fault)!
 		mut failed := false
@@ -2663,11 +2698,11 @@ fn test_local_database_file_reports_an_open_error_without_replacing_it() ! {
 	os.write_file(path, 'keep this file')!
 	run := s.run('', fn () ! {
 		info(ConfigInfo{ fields: 'name', query: ['local/app'] }) or {
-			check(err.code() == int(alpm.Errno.db_open), 'initialization error kind is preserved')!
+			check(err.code() == int(nspkg.Errno.db_open), 'initialization error kind is preserved')!
 			return err
 		}
 	})!
-	assert run.err.contains(alpm.Errno.db_open.strerror()), run.err
+	assert run.err.contains(nspkg.Errno.db_open.strerror()), run.err
 	assert run.of('info').len == 0
 	assert os.read_file(path)! == 'keep this file'
 	assert !s.lock_left()
@@ -2683,7 +2718,7 @@ fn test_empty_database_creation_does_not_reopen_a_write_only_version_file() ! {
 		defer { C.umask(prior) }
 		mut ui := new_trans_ui()
 		handle := init_handle(ui)!
-		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { handle.release() or { went_on('release the nspkg handle', err) } }
 		defer { ui.stop() }
 		packages := local_pkgcache(handle)!
 		check(packages.pkgs().len == 0, 'new local database is empty')!
@@ -2720,10 +2755,10 @@ fn test_repository_cache_preserves_initial_and_cached_failure_kinds() ! {
 	run := s.run('', fn () ! {
 		mut ui := new_trans_ui()
 		handle := init_handle(ui)!
-		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { handle.release() or { went_on('release the nspkg handle', err) } }
 		defer { ui.stop() }
 		db := handle.register_syncdb('core', 0)!
-		for kind in [alpm.Errno.db_open, .db_invalid] {
+		for kind in [nspkg.Errno.db_open, .db_invalid] {
 			if _ := pkgcache_of(handle, db) {
 				return error('accepted a corrupt repository')
 			} else {
@@ -2735,9 +2770,9 @@ fn test_repository_cache_preserves_initial_and_cached_failure_kinds() ! {
 	assert run.err == '' && run.failed == 2, run.err
 	errors := target_errors(run)
 	assert errors.len == 2
-	assert errors[0].contains(alpm.Errno.db_open.strerror())
-	assert errors[1].contains(alpm.Errno.db_invalid.strerror())
-	assert !errors[1].contains(alpm.Errno.db_invalid_sig.strerror())
+	assert errors[0].contains(nspkg.Errno.db_open.strerror())
+	assert errors[1].contains(nspkg.Errno.db_invalid.strerror())
+	assert !errors[1].contains(nspkg.Errno.db_invalid_sig.strerror())
 	assert run.of('message').any(it['text']!.str().starts_with('could not open file ' + path + ':'))
 	assert os.read_file(path)! == text
 	assert !s.lock_left()
@@ -2755,7 +2790,7 @@ fn test_repository_read_retry_recovers_packages_and_groups() ! {
 	run := s.run('', fn [path, good] () ! {
 		mut ui := new_trans_ui()
 		handle := init_handle(ui)!
-		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { handle.release() or { went_on('release the nspkg handle', err) } }
 		defer { ui.stop() }
 		db := handle.register_syncdb('core', 0)!
 		if _ := pkgcache_of(handle, db) {
@@ -2793,7 +2828,7 @@ fn test_sync_metadata_warnings_and_final_newline_reach_frontends() ! {
 	run := s.run('', fn () ! {
 		mut ui := new_trans_ui()
 		handle := init_handle(ui)!
-		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { handle.release() or { went_on('release the nspkg handle', err) } }
 		defer { ui.stop() }
 		db := handle.register_syncdb('core', 0)!
 		packages := pkgcache_of(handle, db)!
@@ -2828,7 +2863,7 @@ fn test_sync_metadata_errors_report_each_bad_entry_without_a_partial_cache() ! {
 	run := s.run('', fn () ! {
 		mut ui := new_trans_ui()
 		handle := init_handle(ui)!
-		defer { handle.release() or { went_on('release the alpm handle', err) } }
+		defer { handle.release() or { went_on('release the nspkg handle', err) } }
 		defer { ui.stop() }
 		db := handle.register_syncdb('core', 0)!
 		if _ := pkgcache_of(handle, db) {
@@ -3150,10 +3185,10 @@ fn test_pkgbuild_upgrade_pass_picks_the_foreign_newer_ones() ! {
 		}
 	}) or { return error('at install_local aurpkg: ${err.msg()}') }
 	s.publish([foo('2.0-1', 'two')]) or { return error('at publish: ${err.msg()}') }
-	mut handle := alpm.initialize(s.path('root') + '/', s.path('db') + '/') or {
+	mut handle := nspkg.initialize(s.path('root') + '/', s.path('db') + '/') or {
 		return error('at initialize: ${err.msg()}')
 	}
-	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	defer { handle.release() or { went_on('release the nspkg handle', err) } }
 	cfg_repos = [CfgRepo{
 		name:    'core'
 		kind:    'sync'
@@ -3337,7 +3372,7 @@ fn test_targets_resolve_by_scope_version_and_provision() ! {
 		check(find_sync_target(handle, dbs, 'svirt', false) != none, 'sync provision')!
 		check(find_sync_target(handle, dbs, 'svirt=4', false) == none, 'sync provision, wrong version')!
 		check(find_sync_target(handle, dbs, '', false) == none, 'sync empty name')!
-		check(find_sync_target(handle, []&alpm.DB{}, 'app', false) == none, 'no dbs')!
+		check(find_sync_target(handle, []&nspkg.DB{}, 'app', false) == none, 'no dbs')!
 		// a db not for installing answers a provision only when it was
 		// named with the target, and its usage is put back after
 		dbs[0].set_usage(.sync | .search)!
@@ -3398,7 +3433,7 @@ fn test_filters_combine_as_pacmans_query_filters() ! {
 		check(pass(ConfigSearch{ upgrades: true, foreign: true }) == [], 'upgrades of foreign')!
 		// with no sync dbs to compare with, everything is foreign
 		none_synced := local.pkgs().filter(pkg_matches_filter(it, ConfigSearch{ native: true },
-			[]&alpm.DB{}))
+			[]&nspkg.DB{}))
 		check(none_synced.len == 0, 'native with no sync dbs')!
 		// the filters that need no sync data never load it
 		check(filter_sync_dbs(mut ui, mut handle, ConfigSearch{ explicit: true, unrequired: true })!.len == 0,

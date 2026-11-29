@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 import json2
 import os
 
@@ -172,14 +172,14 @@ fn downloads_said(feed fn (mut ui TransUI)) ![]map[string]json2.Any {
 
 fn test_ipc_download_retry() ! {
 	events := downloads_said(fn (mut ui TransUI) {
-		mut p := alpm.DownloadEventProgress{
+		mut p := nspkg.DownloadEventProgress{
 			downloaded: 50
 			total:      100
 		}
 		ipc_download(mut ui, 'a.pkg', .progress, voidptr(&p))
 		// the same percent right after: held back
 		ipc_download(mut ui, 'a.pkg', .progress, voidptr(&p))
-		mut r := alpm.DownloadEventRetry{
+		mut r := nspkg.DownloadEventRetry{
 			resume: 0
 		}
 		ipc_download(mut ui, 'a.pkg', .retry, voidptr(&r))
@@ -187,11 +187,11 @@ fn test_ipc_download_retry() ! {
 		// whatever the percent last said
 		p.downloaded = 0
 		ipc_download(mut ui, 'a.pkg', .progress, voidptr(&p))
-		mut r2 := alpm.DownloadEventRetry{
+		mut r2 := nspkg.DownloadEventRetry{
 			resume: 1
 		}
 		ipc_download(mut ui, 'a.pkg', .retry, voidptr(&r2))
-		mut c := alpm.DownloadEventCompleted{
+		mut c := nspkg.DownloadEventCompleted{
 			total:  100
 			result: 0
 		}
@@ -210,11 +210,11 @@ fn test_ipc_download_retry() ! {
 
 fn test_ipc_download_dedupes_per_file() ! {
 	events := downloads_said(fn (mut ui TransUI) {
-		mut a := alpm.DownloadEventProgress{
+		mut a := nspkg.DownloadEventProgress{
 			downloaded: 10
 			total:      100
 		}
-		mut b := alpm.DownloadEventProgress{
+		mut b := nspkg.DownloadEventProgress{
 			downloaded: 10
 			total:      100
 		}

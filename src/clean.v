@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 import os
 import v.profiler
 
@@ -149,7 +149,7 @@ fn paccache_keep(keep_n int, files []string, keep_prefixes []string) map[string]
 		mut gg := groups[name]
 		// newest first, using the same vercmp as pacman
 		gg.sort_with_compare(fn (a &CacheFile, b &CacheFile) int {
-			return alpm.pkg_vercmp(b.version, a.version)
+			return nspkg.pkg_vercmp(b.version, a.version)
 		})
 		for i, cf in gg {
 			if i < keep_n {
@@ -281,7 +281,7 @@ fn clean_event(to_remove []string, total u64, builds BuildClean, dbs []string, p
 fn clean(config ConfigClean) ! {
 	mut ui := new_trans_ui(noconfirm: config.noconfirm)
 	mut handle := init_handle(ui)!
-	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	defer { handle.release() or { went_on('release the nspkg handle', err) } }
 	defer { ui.stop() }
 
 	mut pkgcache := local_pkgcache(handle)!

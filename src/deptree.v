@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 import v.profiler
 
 // DepTracer walks the dependency graph straight from libalpm: the local db
@@ -11,10 +11,10 @@ import v.profiler
 // among them never touches the sync dbs
 struct DepTracer {
 mut:
-	handle    &alpm.Handle
+	handle    &nspkg.Handle
 	ui        &TransUI
 	lookup    &InfoLookup
-	installed &alpm.List
+	installed &nspkg.List
 	sync_lost bool
 	reverse   bool
 	optional  bool
@@ -26,7 +26,7 @@ mut:
 // nothing provides (pkg is nil then, and dep is how it was asked for). tag
 // marks an optional dependency
 struct TreeNode {
-	pkg &alpm.Package = unsafe { nil }
+	pkg &nspkg.Package = unsafe { nil }
 	dep string
 	tag string
 }
@@ -42,7 +42,7 @@ struct TreeBranch {
 
 // tree_label is the name and version, then the size: what the package takes
 // on disk when installed, or what it downloads when it is only in the repos
-fn tree_label(pkg &alpm.Package) string {
+fn tree_label(pkg &nspkg.Package) string {
 	label := '${name_style(pkg.get_name())} ${version_style(pkg.get_version())}'
 	if pkg.get_origin() == .syncdb {
 		return '${label} (${profiler.format_bytes(u64(pkg.download_size()))} to download)'
@@ -89,7 +89,7 @@ fn (mut t DepTracer) dep_node(depstring string, tag string) TreeNode {
 }
 
 // children are what the package depends on, or with -r what requires it
-fn (mut t DepTracer) children(pkg &alpm.Package) []TreeNode {
+fn (mut t DepTracer) children(pkg &nspkg.Package) []TreeNode {
 	mut nodes := []TreeNode{}
 	if t.reverse {
 		for name in pkg.compute_required_by() {
@@ -178,7 +178,7 @@ fn tree(config ConfigTree) ! {
 	need_query(config.query, 'package')!
 	mut ui := new_trans_ui(noconfirm: config.noconfirm)
 	mut handle := init_handle(ui)!
-	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	defer { handle.release() or { went_on('release the nspkg handle', err) } }
 	defer { ui.stop() }
 
 	// the roots are found as info finds its targets: installed first, then

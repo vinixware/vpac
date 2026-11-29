@@ -4,8 +4,8 @@ import os
 import term
 
 // install.vsh sets vpac's config up for a new user: it asks a few questions,
-// then writes /etc/vpac.d/config.lip and the mirror file the config requires,
-// /etc/vpac.d/mirrors/<os>.lip. the config stays in /etc/vpac.d whatever the
+// then writes /etc/vpac.d/config.vile and the mirror file the config requires,
+// /etc/vpac.d/mirrors/<os>.vile. the config stays in /etc/vpac.d whatever the
 // answers: the pacman choice only picks where the db, cache, keys, hooks and
 // log live. VPAC_ETC writes the two files into another directory instead, a
 // trial that needs no root and makes no directory outside it. the binary is
@@ -14,7 +14,7 @@ import term
 const default_etc = '/etc/vpac.d'
 
 // distro is an os the config is written for: its name, which is also the rank
-// name (mirrors/<name>.lip defines mirrors-<name>), its repos, and the url its
+// name (mirrors/<name>.vile defines mirrors-<name>), its repos, and the url its
 // mirrors start from, with the $repo and $arch placeholders left in it
 struct Distro {
 	name  string
@@ -45,6 +45,9 @@ fn distros() []Distro {
 			repos: ['cachyos']
 			src:   'https://mirror.cachyos.org/repo/\$arch/\$repo'
 			lib32: ''
+		},
+		Distro{
+			name: 'vinix'
 		},
 	]
 }
@@ -105,11 +108,11 @@ fn main() {
 fn run() ! {
 	trial := os.getenv('VPAC_ETC') != ''
 	etc := if trial { os.getenv('VPAC_ETC') } else { default_etc }
-	config := os.join_path(etc, 'config.lip')
+	config := os.join_path(etc, 'config.vile')
 	mut replace := false
 	if os.exists(config) {
 		println('${config} exists.')
-		keep := ask_yes('replace it? the old file is kept as config.lip.old', false)!
+		keep := ask_yes('replace it? the old file is kept as config.vile.old', false)!
 		if !keep {
 			println('kept ${config}: nothing changed')
 			return
@@ -117,20 +120,26 @@ fn run() ! {
 		replace = true
 	}
 
+	detected := detect_distro()
+	share_pacman := detected != 'vinix' && found('pacman')
+		&& ask_yes("pacman is installed: keep vpac's db, cache, keys, hooks and log in pacman's directories?", true)!
+	distro := ask_choice('configure vpac for which os', distros().map(it.name), detected)!
+	d := distro_named(distro)
+	vinix := distro == 'vinix'
 	mut paths := own_paths()
-	if found('pacman') {
-		if ask_yes("pacman is installed: keep vpac's db, cache, keys, hooks and log in pacman's directories?", true)! {
-			paths = pacman_paths()
-		} else {
-			println("note: vpac's own db starts empty and does not see the packages pacman installed")
+	if vinix {
+		paths = Paths{
+			...paths
+			db: '/var/lib/vpac/db/'
 		}
+		println('Vinix uses /var/lib/vpac/root for payloads and /var/lib/vpac/db for its database.')
+	} else if share_pacman {
+		paths = pacman_paths()
 	} else {
-		println("pacman is not installed: vpac links libalpm, which the pacman package ships, so install pacman before vpac can run. the config uses vpac's own directories")
+		println("using vpac's own directories and package database")
 	}
 
-	distro := ask_choice('mirrors for which os', distros().map(it.name), detect_distro())!
-	d := distro_named(distro)
-	aur := ask_yes('add the AUR as a pkgbuild repo', true)!
+	aur := !vinix && ask_yes('add the AUR as a pkgbuild repo', true)!
 	mut lib32 := false
 	if d.lib32 != '' {
 		// pacman.conf ships multilib commented out, so off is the default here too
@@ -140,7 +149,10 @@ fn run() ! {
 	root := ask_choice('the command vpac gets root with', providers, root_default())!
 	parallel := ask_count('parallel downloads', 3, 1)!
 	color := ask_choice('color output', ['auto', 'always', 'never'], 'auto')!
-	sandbox := ask_yes("turn libalpm's sandbox off for downloads and extraction (pacman's DisableSandbox)", false)!
+	if vinix {
+		println('Vinix lacks Landlock. Choose yes below to fetch packages and repository databases with the privileges of the vpac process.')
+	}
+	sandbox := ask_yes("turn off nspkg's download sandbox (pacman's DisableSandbox)", false)!
 
 	// the root command runs when the files are written to /etc: the same one
 	// the config names for vpac's own escalation
@@ -159,8 +171,8 @@ fn run() ! {
 		sandbox:  sandbox
 		arch:     os.uname().machine
 	}
-	mirror := os.join_path(etc, 'mirrors', '${d.name}.lip')
-	write_mirror := !os.exists(mirror)
+	mirror := os.join_path(etc, 'mirrors', '${d.name}.vile')
+	write_mirror := d.src != '' && !os.exists(mirror)
 
 	// the files are staged in a temp dir and then moved into place, so the
 	// root command only copies
@@ -169,14 +181,22 @@ fn run() ! {
 	defer {
 		os.rmdir_all(stage) or { eprintln('install: could not remove ${stage}: ${err}') }
 	}
-	staged_config := os.join_path(stage, 'config.lip')
-	staged_mirror := os.join_path(stage, 'mirrors', '${d.name}.lip')
+	staged_config := os.join_path(stage, 'config.vile')
+	staged_mirror := os.join_path(stage, 'mirrors', '${d.name}.vile')
 	os.write_file(staged_config, config_text(a, paths, d))!
-	os.write_file(staged_mirror, mirror_text(d))!
+	if write_mirror {
+		os.write_file(staged_mirror, mirror_text(d))!
+	}
 
-	mut cmds := ['mkdir -p ${sh_quote(etc)} ${sh_quote(os.join_path(etc, 'mirrors'))}']
+	mut cmds := ['mkdir -p ${sh_quote(etc)}']
+	if write_mirror {
+		cmds << 'mkdir -p ${sh_quote(os.join_path(etc, 'mirrors'))}'
+	}
 	if !trial {
 		cmds << 'mkdir -p ${sh_quote(paths.db)} ${sh_quote(paths.cache)} ${sh_quote(paths.gpg)} ${sh_quote(paths.hook)}'
+		if vinix {
+			cmds << 'mkdir -p /var/lib/vpac/root'
+		}
 	}
 	if replace {
 		cmds << 'cp -f ${sh_quote(config)} ${sh_quote(config + '.old')}'
@@ -195,14 +215,19 @@ fn run() ! {
 	println('wrote ${config}')
 	if write_mirror {
 		println('wrote ${mirror}: one default url, which vpac k -w ranks')
-	} else {
+	} else if d.src != '' {
 		println('kept ${mirror}: it is already there')
 	}
 	println('')
 	println('next:')
-	println(term.bold('  v . -o vpac                    ') + '  build vpac')
+	build := if vinix { 'v -prod -cc gcc -o vpac .' } else { 'v . -o vpac' }
+	println(term.bold('  ${build}') + '  build vpac')
 	println(term.bold('  ln -sf $PWD/vpac /usr/local/bin') + '  symlink vpac to /usr/local/bin/vpac')
-	println(term.bold('  vpac k -w                      ') + '  rank the ${d.name} mirrors into ${mirror}')
+	if vinix {
+		println('  Import and trust your package signing key in ${paths.gpg} before installing a signed local package.')
+	} else {
+		println(term.bold('  vpac k -w                      ') + '  rank the ${d.name} mirrors into ${mirror}')
+	}
 }
 
 // distro_named is the distro with the name, or the first one when none has it
@@ -321,54 +346,36 @@ fn ask_count(question string, default int, min int) !int {
 	return default
 }
 
-// config_text is the one config file: every form a user is likely to want,
-// with the mirror file of the distro required beside it
+// The mirror file supplies the servers shared by the distro's repositories.
 fn config_text(a Answers, p Paths, d Distro) string {
 	mut repos := []string{}
 	for name in d.repos {
-		repos << '(repo\n  :name "${name}"\n  :src  mirrors-${d.name})'
+		repos << 'sync-repo("${name}", mirrors-${d.name})'
 	}
-	if a.lib32 {
-		repos << '(repo\n  :name "${d.lib32}"\n  :src  mirrors-${d.name})'
+	if a.lib32 { repos << 'sync-repo("${d.lib32}", mirrors-${d.name})' }
+	if a.aur { repos << 'pkgbuild-repo("aur", "https://aur.archlinux.org")' }
+	vinix := d.name == 'vinix'
+	mut lines := ['; vpac configuration']
+	if d.src != '' { lines << 'load("mirrors/${d.name}.vile")' }
+	root := if vinix { '/var/lib/vpac/root/' } else { '/' }
+	hold := if vinix { '[]' } else { '["pacman", "glibc"]' }
+	user := if vinix { 'nobody' } else { 'alpm' }
+	lines << ['', 'path-root = "${root}"', 'path-db = "${p.db}"', 'path-log = "${p.log}"',
+		'path-gpg = "${p.gpg}"', 'path-cache = ["${p.cache}"]', 'path-hook = ["${p.hook}"]', '',
+		'pkg-arch = "${a.arch}"', 'pkg-hold = ${hold}', '', 'network-connections = ${a.parallel}',
+		'network-protocols = ["https"]', 'network-user = "${user}"']
+	if a.sandbox { lines << 'network-disable-sandbox = true' }
+	if vinix {
+		lines << 'network-siglevel = ["package", "database"]'
+		lines << r'pkgbuild-makepkg = "PACMAN=/opt/vpac/fakeroot/bin/vpac-query PATH=/opt/vpac/fakeroot/bin:$PATH makepkg -f --sign"'
 	}
-	if a.aur {
-		repos << '(repo\n  :name "aur"\n  :type "pkgbuild"\n  :src  "https://aur.archlinux.org")'
+	lines << ['', 'options-root = "${a.root}"', 'options-color = "${a.color}"', '']
+	if repos.len > 0 {
+		lines << 'repositories = list(' + '\n  ' + repos.join(',\n  ') + '\n)'
 	}
-	return '; vpac config, written by install.vsh: edit it by hand, or run install.vsh again.
-(require "mirrors/${d.name}.lip")
-
-(path
-  :root  "/"
-  :db    "${p.db}"
-  :log   "${p.log}"
-  :gpg   "${p.gpg}"
-  :cache ["${p.cache}"]
-  :hook  ["${p.hook}"])
-
-(pkg
-  :arch "${a.arch}"
-  :hold ["pacman" "glibc"])
-
-(network
-  :parallel  ${a.parallel}
-  :protocols ["https"]
-  :user      "alpm"' +
-		if a.sandbox { '  :disable-sandbox true' } else { '' } +
-		')
-
-(options
-  :root  "${a.root}"
-  :color "${a.color}")
-
-${repos.join('\n\n')}
-'
+	return lines.join('\n') + '\n'
 }
 
-// mirror_text is a mirror file as rank writes one: mirrors-<os> is defined
-// and holds the urls, here the distro's one url until the ranking replaces it
 fn mirror_text(d Distro) string {
-	return '; mirrors for ${d.name}, the default until vpac k -w ranks them
-(unless (defined? mirrors-${d.name}) (define mirrors-${d.name} []))
-(array-append! mirrors-${d.name} ["${d.src}"])
-'
+	return '; mirrors for ${d.name}, the default until vpac k -w ranks them\nmirrors-${d.name} := ["${d.src}"]\n'
 }

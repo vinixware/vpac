@@ -99,7 +99,7 @@ fn emit[T](event T) {
 // channel_write writes the whole line on the channel, and answers whether it
 // went out, through write(2)
 fn channel_write(line string) bool {
-	return channel_write_to(ipc_fd, line, sys_write)
+	return channel_write_to(ipc_fd, line, ipc_write)
 }
 
 // WriteFn is write(2) as channel_write_to calls it: what it wrote, and the
@@ -107,7 +107,7 @@ fn channel_write(line string) bool {
 // interruptions and the stalls no real channel produces on demand
 type WriteFn = fn (fd int, buf voidptr, n int) (int, int)
 
-fn sys_write(fd int, buf voidptr, n int) (int, int) {
+fn ipc_write(fd int, buf voidptr, n int) (int, int) {
 	written := int(C.write(fd, buf, n))
 	return written, if written < 0 { C.errno } else { 0 }
 }
@@ -481,7 +481,7 @@ fn warn(text string) {
 }
 
 // verbose_flag is --verbose on the command line, cfg_verbose the config's
-// (options :verbose true): either turns the verbose log on. the config's is
+// (options #:verbose #t): either turns the verbose log on. the config's is
 // reset with the config; the flag is the command line's and stays
 __global verbose_flag = false
 __global cfg_verbose = false

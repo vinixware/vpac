@@ -2,8 +2,7 @@
 
 for agents landing in this repository cold.
 
-vpac is a package manager written in V on top of the native `alpm` engine
-in alpm.v, which follows pacman/libalpm behavior. it is a frontend of its own — its own listings, prompts,
+vpac is a package manager written in V on top of the native `nspkg` engine, which follows pacman/libalpm behavior. it is a frontend of its own — its own listings, prompts,
 progress drawing, and a json event protocol for other frontends — with a
 config file of its own, and two package sources beyond the sync dbs: the
 pkgbuild repos and arbitrary git repos built with vpac itself.
@@ -17,16 +16,16 @@ src/cli.v    argument parsing and mode dispatch. modes: s q w n m b i r u
              l o d c t a k v f (search info which deptest mark build
              install remove upgrade files owner orphans clean tree
              autoremove rank verify find).
-src/config.v the configuration. the forms (path pkg network rank pkgbuild
+src/config.v the configuration. Vile assignments such as network-connections = 3 use the forms (path pkg network rank pkgbuild
              options search clean tree color progress spinner
-             mirrorlist repo) are read from a blip file, /etc/vpac.d/config.lip by
+             mirrorlist repo) are read by stutter through Vile, /etc/vpac.d/config.vile by
              default, and every setting keeps a __global here.
 src/trans.v  transaction begin/prepare/commit/cleanup and the interrupt
              handler. src/db.v holds the db paths, repo registration and
              freshness; src/db_check.v is verify's -D modes.
 src/ipc.v    --ui ipc: the event protocol (one json object per line) and
              the prompter a frontend answers questions with.
-src/ui.v     the shared progress display and callback wiring for alpm.v;
+src/ui.v     the shared progress display and callback wiring for nspkg;
              src/prompt.v the terminal's side of every question.
 (the rest of src/)
              one file per command. install is remote.v, and remove.v
@@ -35,11 +34,10 @@ src/ui.v     the shared progress display and callback wiring for alpm.v;
              verify_full.v check the disk; pkgbuild.v pkgbuild_install.v
              build_repo.v mirrors.v privilege.v are the network- and
              privilege-flavored ones.
-vmakepkg/    a library module of its own: PKGBUILD.lip (blip format;
-             lip.v) and PKGBUILD.vsh (a V script; vsh.v) both turn into a
-             real PKGBUILD (and a .install for hooks) whose phases makepkg
-             runs, delegating back into vpac or v.
-pkgs/        two tiny packages vpac itself builds as smoke tests of the
+vmakepkg/    builds PKGBUILD.vile, PKGBUILD.scm and PKGBUILD.vsh directly
+             as the invoking user. native phases pass literal argv and native
+             .NSPKG-HOOK executables run inside the nspkg transaction root.
+pkgs/        tiny packages vpac itself builds as smoke tests of the
              vmakepkg formats.
 src/*_test.v, vmakepkg/*_test.v   the tests.
 src/testdb/  a module only the tests import: the one writer of libalpm
@@ -49,16 +47,19 @@ src/testdb/  a module only the tests import: the one writer of libalpm
 
 ## the cross-references, and the rule about them
 
-the binary uses the native V module `alpm` (a file that begins `module alpm`),
-evaluates its config and lip files through the module
-`blip.vlib.blip`, and reuses this repo's own `vmakepkg`. these dependencies
-live outside the repository: on a machine, V finds them under its module
+the binary uses the native V module `nspkg` (a file that begins `module nspkg`),
+evaluates its config through `stutter` and package recipes through `vile.scheme`,
+and reuses this repo's own `vmakepkg`. Vile and stutter are local development
+checkouts, not released modules. Vile needs a V development toolchain with
+its arena APIs. these dependencies live outside the repository: on a machine,
+V finds them under its module
 directory (typically ~/.vmodules), often as symlinks to checkouts beside vpac.
-the native backend uses libarchive, curl, GPGME/GnuPG, seccomp on Linux and libc;
-production builds have no libalpm header or link dependency. alpm.v keeps its C
+the native backend uses libarchive, GPGME/GnuPG, seccomp on Linux and libc.
+its downloader uses V by default and libcurl with `-d nspkg_libcurl`;
+production builds have no libalpm header or link dependency. nspkg keeps its C
 reference under tests/coracle; never substitute it for the production backend.
 
-- if a build cannot resolve `alpm`, `blip` or `vmakepkg`, find where those
+- if a build cannot resolve `nspkg`, `vile`, `stutter` or `vmakepkg`, find where those
   checkouts are on this machine (ask, or look in V's module directory) —
   never stub a missing module or patch a module cache to make it work.
 - parity questions ("what does pacman do?", "is this libalpm behavior?") are
@@ -91,9 +92,9 @@ reference under tests/coracle; never substitute it for the production backend.
   pacman or posix cross-reference, the data's shape — not what the line does.
   when you change behavior, move the comment with it.
 - error discipline: no panics behind doors a user walks through; every
-  alpm call's error is handled; a housekeeping failure the run goes on
+  nspkg call's error is handled; a housekeeping failure the run goes on
   from (a handle's release, a temp dir's removal) is not `or {}` but
-  `or { went_on('release the alpm handle', err) }`, which --verbose says;
+  `or { went_on('release the nspkg handle', err) }`, which --verbose says;
   ?T (may be none) and !T (may fail) are unwrapped with their own syntax
   and are not interchangeable.
 - identifiers snake_case, files named for their one concern. the formatter
@@ -132,17 +133,16 @@ reference under tests/coracle; never substitute it for the production backend.
   event whose shape a reader must know about bumps it. once ipc_start ran,
   plain prints never touch stdout — they are led to stderr, so the channel
   stays whole json lines.
-- the config can hold packages (pkg :hold): the check runs on the targets
+- the config can hold packages (pkg #:hold): the check runs on the targets
   and again on the transaction's final victim set, after prepare.
 - modes that change the system re-execute themselves as root through the
-  root provider (the config's options :root: sudo by default, any command
+  root provider (the config's options #:root: sudo by default, any command
   that runs its arguments as root; su and pkexec are known by name),
   carrying the config and the invoker's name across (VPAC_INVOKER, VPAC_V).
   pkgbuild builds and
-  the build mode run as that invoking user, never as root. --lip-run is vpac
-  internal: the entry generated PKGBUILDs call back through, not a mode.
-- read-only modes may open a lean alpm.initialize handle; anything that
-  writes goes through init_handle so alpm's callbacks and the
+  the build mode run as that invoking user, never as root. native Scheme and Vile phases run through vpac’s internal --recipe-run entry.
+- read-only modes may open a lean nspkg.initialize handle; anything that
+  writes goes through init_handle so nspkg's callbacks and the
   configured siglevel, cachedirs, ignores and parallelism attach.
 
 ## the issue tracker

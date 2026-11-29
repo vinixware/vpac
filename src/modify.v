@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 
 // mark sets the install reason of installed packages, pacman's -D --asdeps
 // and --asexplicit. every target is found first; one that names nothing is
@@ -13,7 +13,7 @@ fn mark(config ConfigMark) ! {
 	mut ui := new_trans_ui(noconfirm: config.noconfirm)
 	check_ask_db_lock(mut ui)
 	mut handle := init_handle(ui)!
-	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	defer { handle.release() or { went_on('release the nspkg handle', err) } }
 	defer { ui.stop() }
 	defer { trans_cleanup(handle) }
 
@@ -21,7 +21,7 @@ fn mark(config ConfigMark) ! {
 
 	reason := parse_reason(config.reason)!
 
-	mut pkgs := []&alpm.Package{}
+	mut pkgs := []&nspkg.Package{}
 	for target in config.query {
 		mut name := local_target_name(target)
 		pkg := find_local_target(pkgcache, name, false) or {
@@ -40,7 +40,7 @@ fn mark(config ConfigMark) ! {
 		return
 	}
 
-	trans_begin(handle, alpm.trans_flag_0)!
+	trans_begin(handle, nspkg.trans_flag_0)!
 	// each reason is written to the db as it is set, so a failure leaves the
 	// ones before it changed: the error names them, so the run is truthful
 	// about what it did and did not do
@@ -69,7 +69,7 @@ fn mark(config ConfigMark) ! {
 
 // reason_key is an install reason as a frontend reads it, and the word
 // mark takes for it (parse_reason); every reason named, as reason_to_str
-fn reason_key(reason alpm.PackageReason) string {
+fn reason_key(reason nspkg.PackageReason) string {
 	return match reason {
 		.explicit { 'explicit' }
 		.depend { 'depend' }
@@ -78,11 +78,11 @@ fn reason_key(reason alpm.PackageReason) string {
 }
 
 // parse_reason reads mark's --reason: a reason's key, or a short form of it
-fn parse_reason(text string) !alpm.PackageReason {
+fn parse_reason(text string) !nspkg.PackageReason {
 	return match text {
-		'e', 'ex', 'explicit' { alpm.PackageReason.explicit }
-		'd', 'dep', 'depend', 'dependency' { alpm.PackageReason.depend }
-		'u', 'un', 'unknown' { alpm.PackageReason.unknown }
+		'e', 'ex', 'explicit' { nspkg.PackageReason.explicit }
+		'd', 'dep', 'depend', 'dependency' { nspkg.PackageReason.depend }
+		'u', 'un', 'unknown' { nspkg.PackageReason.unknown }
 		else { error('unknown reason: "${text}"') }
 	}
 }

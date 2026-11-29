@@ -1,11 +1,11 @@
 @[has_globals]
 module main
 
-import alpm
+import nspkg
 import os
 import time
 
-// arch and the download user are configurable through config.lip
+// arch and the download user are configurable through the config
 
 // pkgcache_of is a db's package list. libalpm hands an empty db's list over
 // as NULL, the NULL it answers an error with too: alpm_db_get_pkgcache
@@ -13,18 +13,18 @@ import time
 // an empty list here — a nil one, which every list reader takes as such
 // (pkgs, pkg_find, find_satisfier) — never a failure: a fresh root has no
 // package installed, and pacman finds nothing in it rather than failing
-fn pkgcache_of(handle &alpm.Handle, db &alpm.DB) !&alpm.List {
+fn pkgcache_of(handle &nspkg.Handle, db &nspkg.DB) !&nspkg.List {
 	return db.get_pkgcache() or {
 		e := handle.errno()
 		if e != .ok {
 			return error('could not read the packages of ${db.get_name()}: ${e.strerror()}')
 		}
-		unsafe { &alpm.List(nil) }
+		unsafe { &nspkg.List(nil) }
 	}
 }
 
 // local_pkgcache is the installed packages' list, as pkgcache_of reads one
-fn local_pkgcache(handle &alpm.Handle) !&alpm.List {
+fn local_pkgcache(handle &nspkg.Handle) !&nspkg.List {
 	localdb := handle.get_localdb() or { return error('could not open the local database: ${err.msg()}') }
 	return pkgcache_of(handle, localdb)
 }
@@ -65,11 +65,11 @@ fn check_ask_db_lock(mut ui TransUI) {
 // init_repo registers one sync db under its name and mirrors; the arch comes
 // from the config, so the parameter is named a to keep the global visible
 // the handle parameter of the three functions here is spelled
-// `mut handle alpm.Handle`, which is already the caller's pointer: spelled
-// `mut handle &alpm.Handle` the same body hands libalpm a pointer one level
+// `mut handle nspkg.Handle`, which is already the caller's pointer: spelled
+// `mut handle &nspkg.Handle` the same body hands libalpm a pointer one level
 // off, and alpm_db_update crashes on it (tried for the review's sake, and
 // caught by test_sync_stamp_keeps_an_old_server_time_fresh). leave it
-fn init_repo(mut handle alpm.Handle, repo string, servers []string, a string, usage alpm.DBUsage) !&alpm.DB {
+fn init_repo(mut handle nspkg.Handle, repo string, servers []string, a string, usage nspkg.DBUsage) !&nspkg.DB {
 	// the siglevel is the configured one (pacman's default without config):
 	// libalpm's own default is 0, which verifies nothing
 	db := handle.register_syncdb(repo, int(cfg_siglevel))!
@@ -83,7 +83,7 @@ fn init_repo(mut handle alpm.Handle, repo string, servers []string, a string, us
 // a sync db counts as synced if its file is this recent, or if vpac updated
 // the dbs this recently. libalpm sets the file time from the mirror, so an
 // unchanged db keeps an old time, and the stamp covers that case
-// (options :sync-age hours) sets it; 0 never calls a db stale
+// (options #:sync-age hours) sets it; 0 never calls a db stale
 __global sync_max_age = i64(24 * 60 * 60)
 
 // sync_stamp is a function because db_path is configurable
@@ -91,7 +91,7 @@ fn sync_stamp() string {
 	return db_path + 'sync/vpac.synced'
 }
 
-fn update_repos(mut handle alpm.Handle, force bool) ! {
+fn update_repos(mut handle nspkg.Handle, force bool) ! {
 	// one db_update call: libalpm itself updates only the stale dbs, and
 	// "up to date" (returned as 1) is an answer, not an error. whatever it
 	// did, the dbs are known current now, so the stamp is written
@@ -106,7 +106,7 @@ fn update_repos(mut handle alpm.Handle, force bool) ! {
 // stale_sync_dbs lists the sync dbs not synced within sync_max_age. a sync
 // db listing that fails is said: an empty answer would read as 'fresh
 // enough', and it never was
-fn stale_sync_dbs(handle &alpm.Handle) []string {
+fn stale_sync_dbs(handle &nspkg.Handle) []string {
 	dbs := handle.get_syncdbs() or {
 		warn('could not list the sync databases: ${err.msg()}')
 		return []string{}
@@ -130,7 +130,7 @@ fn stale_sync_dbs(handle &alpm.Handle) []string {
 // only root can update them, so anyone else gets the warning and carries on,
 // and so does a --print preview, which changes nothing. the warning goes to
 // stderr, so it stays out of piped results
-fn check_sync_fresh(mut ui TransUI, mut handle &alpm.Handle) ! {
+fn check_sync_fresh(mut ui TransUI, mut handle &nspkg.Handle) ! {
 	stale := stale_sync_dbs(handle)
 	if stale.len == 0 {
 		return
@@ -155,8 +155,8 @@ fn check_sync_fresh(mut ui TransUI, mut handle &alpm.Handle) ! {
 // config lists them. the pkgbuild repo is not a sync db: it is built from,
 // not downloaded. urls keep the $repo and $arch placeholders for libalpm to
 // substitute
-fn init_repos(mut handle alpm.Handle) ![]&alpm.DB {
-	mut dbs := []&alpm.DB{}
+fn init_repos(mut handle nspkg.Handle) ![]&nspkg.DB {
+	mut dbs := []&nspkg.DB{}
 	for repo in cfg_repos {
 		if repo.kind == 'pkgbuild' {
 			continue

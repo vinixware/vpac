@@ -1,7 +1,7 @@
 @[has_globals]
 module main
 
-import blip.vlib.blip.printer
+import vile.scheme
 import json2
 import net.http
 import os
@@ -12,15 +12,15 @@ import time
 // repo database for speed, and rank by speed. the oses the ranker knows are
 // in rank_oses; the protocols to rank come from the config
 
-// the rank form's filters and sizes, (rank :completion :max-delay :candidates
-// :retest :top): how complete and how fresh a mirror must be to be probed,
+// the rank form's filters and sizes, (rank #:completion #:max-delay #:candidates
+// #:retest #:top): how complete and how fresh a mirror must be to be probed,
 // how many of the lowest latencies get the speed test, how many of the
 // fastest are timed again, and how many are answered when -n names none
 __global rank_min_completion = 1.0
 __global rank_max_delay = i64(86400)
 
 // rank_parallelism is how many mirrors to probe at once: the rank form's
-// :parallel when it sets one, else the network's :parallel
+// #:parallel when it sets one, else the network's #:parallel
 fn rank_parallelism() int {
 	return if rank_parallel > 0 { rank_parallel } else { parallel_downloads }
 }
@@ -59,7 +59,7 @@ fn default_rank_oses() map[string]RankOs {
 
 // rank_oses are the oses the ranker knows: the defaults, and every one the
 // config's (mirrorlist ...) form defines or redefines. rank_dir is where a
-// ranking is written for the config to require, (rank :dir)
+// ranking is written for the config to require, (rank #:dir)
 __global rank_oses = default_rank_oses()
 __global rank_dir = '/etc/vpac.d/mirrors'
 
@@ -79,7 +79,7 @@ fn rank_os_name(query []string) !string {
 	}
 	if query.len == 1 {
 		if query[0] !in rank_oses.keys() {
-			return error('the ranker knows ${rank_os_names()}, not "${query[0]}": define it with (mirrorlist :name ...) in the config')
+			return error('the ranker knows ${rank_os_names()}, not "${query[0]}": define it with (mirrorlist #:name ...) in the config')
 		}
 		return query[0]
 	}
@@ -100,12 +100,13 @@ fn rank_os_name(query []string) !string {
 			return candidate
 		}
 	}
-	return error('this system (${id}) is not one the ranker knows: pass one of ${rank_os_names()}, or define it with (mirrorlist :name ...) in the config')
+	return error('this system (${id}) is not one the ranker knows: pass one of ${rank_os_names()}, or define it with (mirrorlist #:name ...) in the config')
 }
 
 // rank_write_target is where a ranked os is written for the config to require
 fn rank_write_target(os_name string) string {
-	return os.join_path(rank_dir, '${os_name}.lip')
+	extension := if config_vile { 'vile' } else { 'scm' }
+	return os.join_path(rank_dir, '${os_name}.${extension}')
 }
 
 struct StatusMirror {
@@ -480,25 +481,26 @@ fn sync_age(last_sync string) string {
 	return '${hours}h ago'
 }
 
-// mirrors_lip is the blip file of the ranked urls: mirrors/<os>.lip defines
-// mirrors-<os>, the way repos.lip expects. each url is a string literal
-// escaped by blip's own printer: the urls come from the network and the file
-// is config that vpac runs as root, so a quote in a url must stay inside its
-// string
-fn mirrors_lip(os_name string, urls []string, date string) string {
-	var := 'mirrors-${os_name}'
-	mut content := '; mirrors for ${os_name}, ranked by vpac k -w on ${date}\n'
-	content += '(unless (defined? ${var}) (define ${var} []))\n'
-	content += '(array-append! ${var} [${urls.map(printer.quote_string(it)).join(' ')}])\n'
-	return content
+// Both readers accept bar-escaped identifiers. Keep punctuation in custom
+// mirror names and quotes in downloaded URLs inside their respective literals.
+fn ranked_mirrors(os_name string, urls []string, date string, native bool) !string {
+	name := '|mirrors-' + os_name.replace('\\', '\\\\').replace('|', '\\|') + '|'
+	header := '; mirrors for ${os_name}, ranked by vpac k -w on ${date}\n'
+	mut quoted := []string{}
+	for url in urls { quoted << scheme.write(scheme.string_value(url))! }
+	if native {
+		prior := "if(defined?('${name})) { if(vector?(${name})) { vector->list(${name}) } else { ${name} } } else { list() }"
+		return header + '${name} := append(${prior}, list(' + quoted.join(', ') + '))\n'
+	}
+	return header + "(define ${name} (append (if (defined? '${name}) (if (vector? ${name}) (vector->list ${name}) ${name}) (list)) (list ${quoted.join(' ')})))\n"
 }
 
-// write_config_mirrors writes the ranked urls as the blip file the config
+// write_config_mirrors writes the ranked urls as the scheme file the config
 // requires
 fn write_config_mirrors(os_name string, urls []string) !string {
 	target := rank_write_target(os_name)
 	os.mkdir_all(os.dir(target))!
-	os.write_file(target, mirrors_lip(os_name, urls, time.now().custom_format('YYYY-MM-DD')))!
+	os.write_file(target, ranked_mirrors(os_name, urls, time.now().custom_format('YYYY-MM-DD'), config_vile)!)!
 	return target
 }
 

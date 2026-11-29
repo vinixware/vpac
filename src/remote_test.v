@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 import os
 
 fn test_install_reason() {
@@ -25,8 +25,8 @@ fn reason_db(dbpath string) ! {
 	}
 }
 
-fn local_reason(root string, dbpath string, name string) !alpm.PackageReason {
-	handle := alpm.initialize(root, dbpath)!
+fn local_reason(root string, dbpath string, name string) !nspkg.PackageReason {
+	handle := nspkg.initialize(root, dbpath)!
 	defer { handle.release() or {} }
 	pkg := handle.find_local_pkg(name) or { return error('${name} is not installed') }
 	return pkg.get_reason()
@@ -40,7 +40,7 @@ fn test_mark_installed() ! {
 	reason_db(dbpath)!
 	defer { os.rmdir_all(tmp) or {} }
 
-	handle := alpm.initialize(root, dbpath)!
+	handle := nspkg.initialize(root, dbpath)!
 	// --asexplicit on the dependency, --asdeps on the top package; a name
 	// that is not installed (a target that failed) is passed over
 	mark_installed(handle, ['dep', 'missing'], .explicit)!
@@ -83,8 +83,8 @@ fn sig_fixture(name string) !SigFixture {
 
 // handle opens the fixture's root with its own keyring dir, so the gpg a
 // signature check starts reads and writes nothing outside the fixture
-fn (fx SigFixture) handle(local alpm.SigLevel, remote alpm.SigLevel) !&alpm.Handle {
-	handle := alpm.initialize(os.join_path(fx.tmp, 'root') + '/', os.join_path(fx.tmp, 'db') + '/')!
+fn (fx SigFixture) handle(local nspkg.SigLevel, remote nspkg.SigLevel) !&nspkg.Handle {
+	handle := nspkg.initialize(os.join_path(fx.tmp, 'root') + '/', os.join_path(fx.tmp, 'db') + '/')!
 	handle.option_set_gpgdir(os.join_path(fx.tmp, 'gpg') + '/')!
 	handle.option_set_local_file_siglevel(local)!
 	handle.option_set_remote_file_siglevel(remote)!
@@ -92,7 +92,7 @@ fn (fx SigFixture) handle(local alpm.SigLevel, remote alpm.SigLevel) !&alpm.Hand
 }
 
 // loads tells whether the fixture's archive loads as t's origin
-fn loads(handle &alpm.Handle, path string, fetched bool) bool {
+fn loads(handle &nspkg.Handle, path string, fetched bool) bool {
 	pkg := load_file_target(handle, FileTarget{
 		path:    path
 		fetched: fetched
@@ -101,8 +101,8 @@ fn loads(handle &alpm.Handle, path string, fetched bool) bool {
 	return true
 }
 
-const sig_optional = alpm.SigLevel.package | .package_optional
-const sig_required = alpm.SigLevel.package
+const sig_optional = nspkg.SigLevel.package | .package_optional
+const sig_required = nspkg.SigLevel.package
 
 fn test_load_file_target_verifies_a_signature_beside_the_archive() ! {
 	fx := sig_fixture('present')!

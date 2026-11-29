@@ -1,6 +1,6 @@
 module main
 
-import alpm
+import nspkg
 
 struct ConfigDeptest {
 pub mut:
@@ -10,7 +10,7 @@ pub mut:
 
 // unsatisfied_deps are the dependencies no installed package satisfies, in
 // the order and the spelling they were given
-fn unsatisfied_deps(pkgcache &alpm.List, deps []string) []string {
+fn unsatisfied_deps(pkgcache &nspkg.List, deps []string) []string {
 	mut out := []string{}
 	for dep in deps {
 		if _ := pkgcache.find_satisfier(dep) {
@@ -26,8 +26,8 @@ fn unsatisfied_deps(pkgcache &alpm.List, deps []string) []string {
 // makepkg tells apart from a failure. it changes nothing, so it needs no root
 fn deptest(config ConfigDeptest) ![]string {
 	need_query(config.query, 'dependency')!
-	handle := alpm.initialize(root_path, db_path) or { return err }
-	defer { handle.release() or { went_on('release the alpm handle', err) } }
+	handle := nspkg.initialize(root_path, db_path) or { return err }
+	defer { handle.release() or { went_on('release the nspkg handle', err) } }
 	pkgcache := local_pkgcache(handle)!
 	missing := unsatisfied_deps(pkgcache, config.query)
 	if ipc_on() {

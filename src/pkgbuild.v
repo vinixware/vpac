@@ -38,7 +38,7 @@ pub mut:
 // pkgbuild_rpc_timeout is how long one rpc request may take, for the search
 // and the info lookups of the pkgbuild repos. a stall would otherwise hang
 // the search under a proxy's silent wall
-// (pkgbuild :timeout) sets it, in seconds
+// (pkgbuild #:timeout) sets it, in seconds
 __global pkgbuild_rpc_timeout = 10
 
 // pkgbuild_rpc fetches one url and reads its answer: timed, and demanding an
