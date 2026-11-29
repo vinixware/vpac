@@ -1,6 +1,6 @@
 ## introduction
 
-[vpac](https://vpac.vorelabs.dev/) is a *versatile* package manager using [nspkg](https://git.vorelabs.dev/vorelabs/alpm), following pacman/libalpm behavior.
+vpac is a *versatile* package manager using [nspkg](https://gitly.divio.city/me/nspkg), following pacman/libalpm behavior.
 
 ## features
 
