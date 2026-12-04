@@ -1,6 +1,6 @@
 ## introduction
 
-vpac is a *versatile* package manager using [nspkg](https://gitly.divio.city/me/nspkg), following pacman/libalpm behavior.
+vpac is a *versatile* package manager using [nspkg](https://github.com/vinixware/nspkg), following pacman/libalpm behavior.
 
 ## features
 
@@ -19,13 +19,14 @@ vpac not only posses full pacman parity, but also extends on top of it:
 #### prerequisites
 
 [V](https://vlang.io/) (latest git),
-[nspkg](https://gitly.divio.city/me/nspkg),
-[stutter](https://gitly.divio.city/me/stutter)
+[nspkg](https://github.com/vinixware/nspkg),
+[vile](https://github.com/vinixware/vile),
+[stutter](https://github.com/vinixware/stutter)
 
 
 ```sh
 # clone the repository
-git clone https://git.vorelabs.dev/vorelabs/vpac
+git clone https://github.com/vinixware/vpac
 cd vpac
 
 # asks a few questions, writes /etc/vpac.d/config.vile
@@ -59,7 +60,6 @@ in the process of being reworked
 
 ## coming soon
 
-- drop-in pacman shim
-- configuration profils
+- configuration profiles
 - state snapshots
 - extended flake-like functionality
