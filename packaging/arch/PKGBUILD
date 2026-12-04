@@ -1,0 +1,84 @@
+# the compiler and module revisions match vinix-ports' host toolchain.
+pkgname=vpac
+pkgver=1.0.0
+pkgrel=1
+pkgdesc='Versatile package manager using the native nspkg engine'
+arch=('x86_64')
+url='https://github.com/vinixware/vpac'
+license=('GPL-3.0-only')
+depends=('glibc' 'gc' 'curl' 'libarchive' 'gpgme' 'libgpg-error' 'gnupg' 'libseccomp')
+makedepends=('git')
+optdepends=('sudo: default privilege provider'
+            'git: fetch PKGBUILDs and git repositories'
+            'base-devel: build packages from source')
+backup=('etc/vpac.d/config.vile' 'etc/vpac.d/mirrors/arch.vile')
+options=('!debug' '!lto')
+
+_v_rev=98b382c5d2a1ed264d67a7d9da21c6db55a76c7e
+_vc_rev=78ffb54ae0a6b3062ae3d7f90c793d6073e17e41
+_nspkg_rev=c01b0795d1db56c7bce2539b2c46b110637fdc1a
+_vile_rev=76646891b77a3d5c6af4a1e42b122cd61dc1654b
+_stutter_rev=29b47cb4b818f95a5308d3c086bd7933b7c176bd
+source=('vpac-source.tar.gz'
+        "v.tar.gz::https://codeload.github.com/vlang/v/tar.gz/$_v_rev"
+        "vc.tar.gz::https://codeload.github.com/vlang/vc/tar.gz/$_vc_rev"
+        "nspkg.tar.gz::https://codeload.github.com/vinixware/nspkg/tar.gz/$_nspkg_rev"
+        "vile.tar.gz::https://codeload.github.com/vinixware/vile/tar.gz/$_vile_rev"
+        "stutter.tar.gz::https://codeload.github.com/vinixware/stutter/tar.gz/$_stutter_rev")
+sha256sums=('SKIP'
+            '496abc87948f1201881ff5920b539cbad586d8984be04340b976ca9634a0540b'
+            'e767c4b4089385e80f2e014ca2447f552de6de57be757df2b1f12378ad4c5e6c'
+            '6140a9bd33bb044545611ee12ac4812845d5aacfd79d0fc8df466fd2643b8dca'
+            'dff8adcab8fb2acd7e88226297422d48bdeba3da9f488e4afc24b02b64925ee0'
+            'a1a63665b7a1528f566c11b8567d73377cce7d745cca733174d9a7d1966091bd')
+
+pkgver() {
+    cat "$srcdir/vpac/.arch-pkgver"
+}
+
+prepare() {
+    mv "$srcdir/v-$_v_rev" "$srcdir/v"
+    mv "$srcdir/vc-$_vc_rev" "$srcdir/v/vc"
+    mkdir -p "$srcdir/modules"
+    mv "$srcdir/nspkg-$_nspkg_rev" "$srcdir/modules/nspkg"
+    mv "$srcdir/vile-$_vile_rev" "$srcdir/modules/vile"
+    mv "$srcdir/stutter-$_stutter_rev" "$srcdir/modules/stutter"
+}
+
+_vpac_v() {
+    "$srcdir/v/v" -cc gcc -gc boehm -d dynamic_boehm -d nspkg_libcurl \
+        -path "$srcdir/vpac|$srcdir/modules|$srcdir/modules/vile|@vlib" "$@"
+}
+
+build() {
+    # makepkg's optimization flags make the bootstrap snapshot costly to compile.
+    if [[ ! -x "$srcdir/v/v" ]]; then
+        make -C "$srcdir/v" local=1 CC=gcc CFLAGS=-O0 'VFLAGS=-cc gcc'
+    fi
+    cd "$srcdir/vpac"
+    _vpac_v -prod -o vpac .
+    # compile the interactive setup so installed users need no V compiler.
+    # .vsh inputs execute even with -o, so build a plain V source outside the module.
+    sed '1d' install.vsh > "$srcdir/vpac-setup.v"
+    _vpac_v -prod -o vpac-setup "$srcdir/vpac-setup.v"
+    printf 'y\narch\ny\nn\nsudo\n3\nauto\nn\n' | \
+        VPAC_ETC="$srcdir/config" ./vpac-setup
+}
+
+check() {
+    cd "$srcdir/vpac"
+    # ambient makepkg flags disable V's module cache; use development defaults here.
+    unset CFLAGS LDFLAGS
+    _vpac_v -check .
+    _vpac_v test src
+    _vpac_v test vmakepkg
+    ./vpac --config "$srcdir/config/config.vile" --help
+}
+
+package() {
+    install -Dm755 "$srcdir/vpac/vpac" "$pkgdir/usr/bin/vpac"
+    install -Dm755 "$srcdir/vpac/vpac-setup" "$pkgdir/usr/bin/vpac-setup"
+    install -Dm644 "$srcdir/config/config.vile" "$pkgdir/etc/vpac.d/config.vile"
+    install -Dm644 "$srcdir/config/mirrors/arch.vile" "$pkgdir/etc/vpac.d/mirrors/arch.vile"
+    install -Dm644 "$srcdir/vpac/README.md" "$pkgdir/usr/share/doc/vpac/README.md"
+}

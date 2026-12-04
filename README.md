@@ -16,6 +16,29 @@ vpac not only posses full pacman parity, but also extends on top of it:
 
 ## installation
 
+#### Arch packages
+
+GitHub Actions builds an x86_64 package on pushes to `main`, `v*` tags,
+pull requests, and manual runs. Download `vpac-arch-x86_64` from the
+[Arch Linux package workflow](https://github.com/vinixware/vpac/actions/workflows/arch-package.yml),
+extract it, and install the package:
+
+```sh
+sudo pacman -U ./vpac-*.pkg.tar.zst
+```
+
+The package uses pacman's database, cache and keyring, with Arch's `core`
+and `extra` repositories and the AUR enabled. On another Arch based distro,
+run `vpac-setup` before using vpac to choose the distro and paths, or edit
+`/etc/vpac.d/config.vile` and its mirror file. Pacman preserves these files
+on upgrades. `vpac-setup` is compiled and needs no V installation.
+
+The build pins the V development compiler and bootstrap revisions used by
+[vinix-ports](https://github.com/vinix-ports/vinix-ports/blob/main/.github/workflows/busybox-sources.sh),
+and downloads pinned nspkg, Vile and stutter sources from `vinixware` on
+GitHub. V is needed separately to build V package recipes; ordinary package
+operations and native Vile/Scheme recipes use the installed binary.
+
 #### prerequisites
 
 [V](https://vlang.io/) (latest git),
