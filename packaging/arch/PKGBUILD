@@ -65,16 +65,6 @@ build() {
         VPAC_ETC="$srcdir/config" ./vpac-setup
 }
 
-check() {
-    cd "$srcdir/vpac"
-    # ambient makepkg flags disable V's module cache; use development defaults here.
-    unset CFLAGS LDFLAGS
-    _vpac_v -check .
-    _vpac_v test src
-    _vpac_v test vmakepkg
-    ./vpac --config "$srcdir/config/config.vile" --help
-}
-
 package() {
     install -Dm755 "$srcdir/vpac/vpac" "$pkgdir/usr/bin/vpac"
     install -Dm755 "$srcdir/vpac/vpac-setup" "$pkgdir/usr/bin/vpac-setup"

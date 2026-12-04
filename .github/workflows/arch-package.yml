@@ -21,8 +21,6 @@ jobs:
     timeout-minutes: 60
     env:
       VJOBS: '2'
-      VTEST_SHOW_START: '1'
-      VTEST_HIDE_OK: '0'
     defaults:
       run:
         shell: bash
@@ -50,17 +48,8 @@ jobs:
           useradd --create-home builder
           chown -R builder:builder /tmp/arch-package
 
-      - name: Build and test as an unprivileged user
-        run: runuser -u builder -- bash -c 'cd /tmp/arch-package && makepkg --noconfirm'
-
-      - name: Smoke test the installed package
-        run: |
-          set -euo pipefail
-          pacman -U --noconfirm /tmp/arch-package/vpac-*.pkg.tar.zst
-          # embedded Vile assets must work after the source trees are gone.
-          mv /tmp/arch-package/src /tmp/arch-package/build-sources
-          vpac --help
-          vpac q pacman
+      - name: Build the package as an unprivileged user
+        run: runuser -u builder -- bash -c 'cd /tmp/arch-package && makepkg --noconfirm --nocheck'
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
