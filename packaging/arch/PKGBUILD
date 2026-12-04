@@ -53,7 +53,8 @@ _vpac_v() {
 build() {
     # makepkg's optimization flags make the bootstrap snapshot costly to compile.
     if [[ ! -x "$srcdir/v/v" ]]; then
-        make -C "$srcdir/v" local=1 CC=gcc CFLAGS=-O0 'VFLAGS=-cc gcc'
+        # bootstrap matcher paths under /tmp are invisible to the GitHub host runner.
+        env -u GITHUB_JOB make -C "$srcdir/v" local=1 CC=gcc CFLAGS=-O0 'VFLAGS=-cc gcc'
     fi
     cd "$srcdir/vpac"
     _vpac_v -prod -o vpac .
